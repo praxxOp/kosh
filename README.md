@@ -90,38 +90,30 @@ Kosh is one Next.js app: a market-data pipeline, a streaming agent loop on the s
 ```mermaid
 flowchart TD
     UI["Next.js app<br/>Overview, Pipeline, Agent, Portfolio, Rules, Activity"]
-    PipeAPI["GET / POST /api/pipeline<br/>Cached run, or a fresh one"]
-    ChatAPI["POST /api/chat<br/>SSE event stream"]
-    Pipeline["Market-data pipeline<br/>Fetch, compute, score, rule filter, allocate"]
     Sources["Alpaca Market Data<br/>mfapi.in (AMFI NAVs)"]
+    Pipeline["Market-data pipeline<br/>Fetch, compute, score, rule filter, allocate"]
     Agent["Agent loop<br/>lib/kosh/agent.ts"]
     LLM["OpenRouter<br/>Streaming tool calls"]
+    Clients["MCP clients<br/>/api/mcp/alpaca, /api/mcp/kosh"]
     Gateway["Action gateway<br/>executeAction"]
     Rules["Rule evaluator<br/>Built-in R1-R5 + your rules"]
-    Proxy["AgntID MCP proxy<br/>Optional"]
-    MCP["MCP endpoints<br/>/api/mcp/alpaca, /api/mcp/kosh"]
     Tools["Tool implementations<br/>Broker tools + kosh_run_pipeline"]
-    Alpaca["Alpaca Trading API<br/>Paper account"]
+    Proxy["AgntID MCP proxy<br/>Optional"]
     Store["Store<br/>Rules + activity: Supabase or memory"]
-    Clients["Other MCP clients"]
+    Alpaca["Alpaca Trading API<br/>Paper account"]
 
-    UI --> PipeAPI --> Pipeline
-    UI --> ChatAPI --> Agent
-    Pipeline --> Sources
-    Pipeline -->|$1,000 test buy per instrument| Rules
+    UI -->|"/api/pipeline"| Pipeline
+    UI -->|"/api/chat, SSE"| Agent
+    Sources --> Pipeline
     Agent <--> LLM
-    Agent --> Gateway
-    Clients --> MCP
-    MCP --> Gateway
+    Agent -->|every tool call| Gateway
+    Clients --> Gateway
+    Pipeline -->|"$1,000 test buy per instrument"| Rules
     Gateway --> Rules
-    Gateway -->|allowed, AgntID session open| Proxy --> MCP
     Gateway -->|allowed| Tools
-    Tools --> Alpaca
-    Tools --> Pipeline
+    Gateway -.->|"allowed, AgntID session open"| Proxy
     Gateway -->|every result| Store
-    Store -. rules .-> Rules
-    Gateway -. action events .-> ChatAPI
-    ChatAPI -. text + actions .-> UI
+    Tools --> Alpaca
 ```
 
 - **The pipeline and the agent share one function.** `/api/pipeline` and the agent's `kosh_run_pipeline` tool both call `getPipeline` in `lib/kosh/pipeline.ts`, which caches a run for 10 minutes, so the page and the agent see the same numbers. An instrument is "eligible" when a $1,000 test buy of it passes the same evaluator that real orders go through.
