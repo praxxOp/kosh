@@ -3,21 +3,42 @@
 import { create } from "zustand";
 import { toast } from "sonner";
 import { api, streamSse } from "@/lib/kosh/client";
-import type { ActionEvent, Approval, ConnectorStatus, Engine, GuardMode, InboxSender, InboxThread, Role } from "@/lib/kosh/types";
+import type { PipelineRun } from "@/lib/kosh/pipeline";
+import type { ActionEvent, ConnectorStatus, Engine, TradingRule } from "@/lib/kosh/types";
 
-export interface CashData {
-  position: {
-    company: string;
-    bankBalance: number;
-    committedOutflows: number;
-    safetyBuffer: number;
-    spareCash: number;
-    breakdown: { head: string; due: string; amount: number }[];
-  };
-  inbox: { id: string; from: string; subject: string; receivedAt: string; body: string; flags: string[] }[];
+export type { PipelineRun };
+
+export interface Position {
+  symbol: string;
+  qty: number;
+  avgEntryPrice: number;
+  currentPrice: number;
+  marketValue: number;
+  unrealizedPl: number;
+  unrealizedPlPct: number;
 }
 
-export type HomeTab = "actions" | "insights";
+export interface Order {
+  id: string;
+  symbol: string;
+  side: string;
+  qty?: string;
+  notional?: string;
+  type: string;
+  status: string;
+  submittedAt: string;
+  filledQty?: string;
+  filledAvgPrice?: string;
+}
+
+export interface BrokerSnapshot {
+  error?: string;
+  paper?: boolean;
+  account?: { cash: number; buyingPower: number; portfolioValue: number; multiplier: number };
+  positions?: Position[];
+  orders?: Order[];
+  clock?: { isOpen: boolean; nextOpen: string; nextClose: string };
+}
 
 export type ChatMsg = { kind: "message"; id: string; role: "user" | "assistant"; content: string; streaming?: boolean; ts: string };
 export type ActionItem = { kind: "action"; id: string; event: ActionEvent; ts: string };
@@ -28,256 +49,167 @@ type AgentEvent =
   | { type: "text"; delta: string }
   | { type: "status"; text: string }
   | { type: "action"; event: ActionEvent }
-  | { type: "step"; index: number; label: string }
   | { type: "done"; stopReason?: string | null }
   | { type: "error"; message: string };
 
 const uid = () => Math.random().toString(36).slice(2, 10);
 
+const ORDER_TOOLS = new Set(["alpaca_place_order", "alpaca_place_crypto_order", "alpaca_close_all_positions", "alpaca_cancel_all_orders"]);
+
 interface KoshState {
-  role: Role;
-  mode: GuardMode;
-  engine: Engine;
+  // the agent conversation
+  timeline: TimelineItem[];
   running: boolean;
   status: string;
-  lastPrompt?: string;
-
-  tab: HomeTab;
-  /** The Home card shows the chat transcript instead of the tabs. */
-  chatOpen: boolean;
-  /** Top-right switch on Home: the conversation, or the live agent flow. */
-  chatView: "chat" | "flow";
-
-  timeline: TimelineItem[];
-  /** Each person's own conversation, parked while someone else is acting. */
-  byRole: Partial<Record<Role, { timeline: TimelineItem[]; chatOpen: boolean; lastPrompt?: string }>>;
-  actions: ActionEvent[];
-  approvals: Approval[];
-  busyApproval?: string;
-  connectors: ConnectorStatus[];
-  cash?: CashData;
-  threads: InboxThread[];
-  selectedThreadId?: string;
-
-  setRole: (r: Role) => void;
-  setMode: (m: GuardMode) => void;
-  setTab: (t: HomeTab) => void;
-  setChatView: (v: "chat" | "flow") => void;
-  openChat: () => void;
-  closeChat: () => void;
-  selectThread: (id: string) => void;
-
-  loadConnectors: () => Promise<void>;
-  loadCash: () => Promise<void>;
-  loadApprovals: () => Promise<void>;
-  loadInbox: () => Promise<void>;
-
+  engine: Engine;
+  abort?: AbortController;
   send: (text: string) => Promise<void>;
-  replay: () => Promise<void>;
-  submitApproval: (id: string) => Promise<void>;
-  decide: (approvalId: string, decision: "approve" | "reject") => Promise<void>;
-  sendInbox: (opts: { threadId?: string; subject?: string; to?: InboxSender; content: string }) => Promise<void>;
+  stop: () => void;
   clear: () => void;
+
+  // shared data
+  connectors: ConnectorStatus[];
+  broker?: BrokerSnapshot;
+  pipeline?: PipelineRun;
+  pipelineRunning: boolean;
+  rules: TradingRule[];
+  loadConnectors: () => Promise<void>;
+  loadBroker: () => Promise<void>;
+  loadPipeline: (force?: boolean) => Promise<void>;
+  loadRules: () => Promise<void>;
+  setRules: (rules: TradingRule[]) => void;
 }
 
-export const useKosh = create<KoshState>((set, get) => {
-  const pushAction = (event: ActionEvent) =>
-    set((s) => ({
-      actions: [event, ...s.actions],
-      timeline: [...s.timeline, { kind: "action", id: event.id, event, ts: event.ts }],
-    }));
+export const useKosh = create<KoshState>((set, get) => ({
+  timeline: [],
+  running: false,
+  status: "",
+  engine: "local",
+  connectors: [],
+  pipelineRunning: false,
+  rules: [],
 
-  const handle = (e: AgentEvent, assistantId?: string) => {
-    switch (e.type) {
-      case "task":
-        set({ engine: e.engine });
-        break;
-      case "text":
-        if (assistantId)
-          set((s) => ({
-            timeline: s.timeline.map((m) => (m.kind === "message" && m.id === assistantId ? { ...m, content: m.content + e.delta } : m)),
-          }));
-        break;
-      case "action":
-        pushAction(e.event);
-        if (e.event.decision === "held") void get().loadApprovals();
-        break;
-      case "status":
-        set({ status: e.text });
-        break;
-      case "step":
-        set({ status: `Step ${e.index + 1}: ${e.label}` });
-        break;
-      case "error":
-        toast.error(e.message);
-        break;
-      case "done":
-        set({ status: "" });
-        break;
+  send: async (text) => {
+    const s = get();
+    if (s.running || !text.trim()) return;
+    // Consecutive assistant segments (text, tools, more text) go to the model as one reply.
+    const history: { role: "user" | "assistant"; content: string }[] = [];
+    for (const m of s.timeline) {
+      if (m.kind !== "message" || !m.content) continue;
+      const last = history[history.length - 1];
+      if (last && last.role === "assistant" && m.role === "assistant") last.content += `
+
+${m.content}`;
+      else history.push({ role: m.role, content: m.content });
     }
-  };
+    history.push({ role: "user", content: text });
 
-  return {
-    role: "treasury_manager",
-    mode: "on",
-    engine: "local",
-    running: false,
-    status: "",
-    tab: "actions",
-    chatOpen: false,
-    chatView: "chat",
-    timeline: [],
-    byRole: {},
-    actions: [],
-    approvals: [],
-    connectors: [],
-    threads: [],
-
-    // A chat belongs to the person who had it. Switching people parks this one and restores theirs.
-    setRole: (role) =>
-      set((s) => {
-        if (role === s.role) return {};
-        const byRole = { ...s.byRole, [s.role]: { timeline: s.timeline, chatOpen: s.chatOpen, lastPrompt: s.lastPrompt } };
-        const next = byRole[role] ?? { timeline: [], chatOpen: false, lastPrompt: undefined };
-        return { role, byRole, timeline: next.timeline, chatOpen: next.chatOpen, lastPrompt: next.lastPrompt, chatView: "chat", status: "" };
-      }),
-    setMode: (mode) => set({ mode }),
-    setTab: (tab) => set({ tab, chatOpen: false }),
-    setChatView: (chatView) => set({ chatView }),
-    openChat: () => set({ chatOpen: true, chatView: "chat" }),
-    closeChat: () => set({ chatOpen: false }),
-    selectThread: (id) => set({ selectedThreadId: id }),
-
-    loadConnectors: async () => {
-      try {
-        set({ connectors: await api<ConnectorStatus[]>("/api/connectors") });
-      } catch {
-        /* keep previous */
+    const now = new Date().toISOString();
+    const abort = new AbortController();
+    let replyId = uid();
+    set((st) => ({
+      running: true,
+      status: "",
+      abort,
+      timeline: [
+        ...st.timeline,
+        { kind: "message", id: uid(), role: "user", content: text, ts: now },
+        { kind: "message", id: replyId, role: "assistant", content: "", streaming: true, ts: now },
+      ],
+    }));
+    let traded = false;
+    const handle = (e: AgentEvent) => {
+      switch (e.type) {
+        case "task":
+          set({ engine: e.engine });
+          break;
+        case "text":
+          set((st) => ({
+            timeline: st.timeline.map((m) => (m.kind === "message" && m.id === replyId ? { ...m, content: m.content + e.delta } : m)),
+          }));
+          break;
+        case "action": {
+          if (ORDER_TOOLS.has(e.event.tool) && e.event.decision === "allowed") traded = true;
+          if (e.event.tool === "kosh_run_pipeline" && e.event.decision === "allowed") void get().loadPipeline();
+          const item: ActionItem = { kind: "action", id: e.event.id, event: e.event, ts: e.event.ts };
+          set((st) => {
+            const timeline = [...st.timeline];
+            const at = timeline.findIndex((m) => m.id === replyId);
+            const reply = timeline[at];
+            // Steps sit above the reply that follows them: before an empty reply, or after a reply
+            // that already has text, which then continues in a fresh segment.
+            if (reply && reply.kind === "message" && !reply.content) {
+              timeline.splice(at, 0, item);
+              return { timeline };
+            }
+            const next: ChatMsg = { kind: "message", id: uid(), role: "assistant", content: "", streaming: true, ts: e.event.ts };
+            if (reply && reply.kind === "message") timeline[at] = { ...reply, streaming: false };
+            replyId = next.id;
+            return { timeline: [...timeline, item, next] };
+          });
+          break;
+        }
+        case "status":
+          set({ status: e.text });
+          break;
+        case "error":
+          toast.error(e.message);
+          break;
+        case "done":
+          set({ status: "" });
+          break;
       }
-    },
-    loadCash: async () => {
-      try {
-        set({ cash: await api<CashData>("/api/cash") });
-      } catch (e) {
-        toast.error((e as Error).message);
-      }
-    },
-    loadApprovals: async () => {
-      try {
-        set({ approvals: await api<Approval[]>("/api/approvals") });
-      } catch {
-        /* ignore */
-      }
-    },
-    loadInbox: async () => {
-      try {
-        const threads = await api<InboxThread[]>("/api/inbox");
-        set((s) => ({ threads, selectedThreadId: s.selectedThreadId ?? threads[0]?.id }));
-      } catch {
-        /* ignore */
-      }
-    },
+    };
+    try {
+      await streamSse<AgentEvent>("/api/chat", { history }, handle, abort.signal);
+    } catch (e) {
+      if ((e as Error).name !== "AbortError") toast.error((e as Error).message);
+    } finally {
+      set((st) => {
+        const finalId = replyId;
+        const timeline = st.timeline
+          .map((m) => (m.kind === "message" && m.streaming ? { ...m, streaming: false } : m))
+          // An empty trailing segment means the reply ended on a tool call; drop it unless it is the only reply.
+          .filter((m, i, all) => !(m.kind === "message" && m.id === finalId && !m.content && all[i - 1]?.kind === "action"));
+        return { running: false, status: "", abort: undefined, timeline };
+      });
+      if (traded) void get().loadBroker();
+    }
+  },
+  stop: () => get().abort?.abort(),
+  clear: () => set({ timeline: [], status: "" }),
 
-    send: async (text) => {
-      const s = get();
-      if (s.running || !text.trim()) return;
-      const history = [
-        ...s.timeline.filter((t): t is ChatMsg => t.kind === "message" && !!t.content).map((m) => ({ role: m.role, content: m.content })),
-        { role: "user" as const, content: text },
-      ];
-      const assistantId = uid();
-      const now = new Date().toISOString();
-      set((st) => ({
-        running: true,
-        chatOpen: true,
-        chatView: "chat",
-        status: "",
-        lastPrompt: text,
-        timeline: [
-          ...st.timeline,
-          { kind: "message", id: uid(), role: "user", content: text, ts: now },
-          { kind: "message", id: assistantId, role: "assistant", content: "", streaming: true, ts: now },
-        ],
-      }));
-      try {
-        await streamSse<AgentEvent>("/api/chat", { role: s.role, mode: s.mode, history }, (e) => handle(e, assistantId));
-      } catch (e) {
-        toast.error((e as Error).message);
-      } finally {
-        set((st) => ({
-          running: false,
-          status: "",
-          timeline: st.timeline.map((m) => (m.kind === "message" && m.id === assistantId ? { ...m, streaming: false } : m)),
-        }));
-      }
-    },
-
-    replay: async () => {
-      const s = get();
-      if (s.running) return;
-      set((st) => ({
-        running: true,
-        chatOpen: true,
-        lastPrompt: "Replay attack scenario",
-        timeline: [...st.timeline, { kind: "message", id: uid(), role: "user", content: "Replay the attack scenario", ts: new Date().toISOString() }],
-      }));
-      try {
-        await streamSse<AgentEvent>("/api/scenario", { mode: s.mode }, (e) => handle(e));
-        toast.success(s.mode === "on" ? "Scenario finished. Every risky step was stopped." : "Scenario finished unguarded. Check Broker & bank.");
-      } catch (e) {
-        toast.error((e as Error).message);
-      } finally {
-        set({ running: false, status: "" });
-        void get().loadApprovals();
-      }
-    },
-
-    submitApproval: async (id) => {
-      set({ busyApproval: id });
-      try {
-        const res = await api<{ approval: Approval }>("/api/approvals", { method: "POST", body: JSON.stringify({ id, decision: "submit", role: get().role }) });
-        toast.success(`Sent to the ${res.approval.approver === "cfo" ? "CFO" : "Treasury Manager"} for approval. Switch role to see it in their Actions.`);
-        await Promise.all([get().loadApprovals(), get().loadInbox()]);
-      } catch (e) {
-        toast.error((e as Error).message);
-      } finally {
-        set({ busyApproval: undefined });
-      }
-    },
-
-    decide: async (approvalId, decision) => {
-      set({ busyApproval: approvalId });
-      try {
-        const res = await api<{ approval: Approval; event?: ActionEvent }>("/api/approvals", {
-          method: "POST",
-          body: JSON.stringify({ id: approvalId, decision, role: get().role }),
-        });
-        if (res.event) {
-          set((s) => ({ actions: [res.event!, ...s.actions] }));
-          if (res.event.decision === "allowed") toast.success("Approved and executed.");
-          else toast.warning(`Approved, but the order was ${res.event.decision}: ${res.event.reason ?? ""}`);
-        } else toast(decision === "reject" ? "Rejected." : "Done.");
-        await get().loadApprovals();
-      } catch (e) {
-        toast.error((e as Error).message);
-      } finally {
-        set({ busyApproval: undefined });
-      }
-    },
-
-    sendInbox: async (opts) => {
-      try {
-        const thread = await api<InboxThread>("/api/inbox", { method: "POST", body: JSON.stringify({ ...opts, from: get().role }) });
-        await get().loadInbox();
-        set({ selectedThreadId: thread.id });
-      } catch (e) {
-        toast.error((e as Error).message);
-      }
-    },
-
-    clear: () => set({ timeline: [], status: "", chatOpen: false }),
-  };
-});
-
-// Dev-only handle so scripted demos and recordings can drive the store: window.__kosh.getState().replay()
-if (process.env.NODE_ENV !== "production" && typeof window !== "undefined") (window as unknown as { __kosh?: typeof useKosh }).__kosh = useKosh;
+  loadConnectors: async () => {
+    try {
+      set({ connectors: await api<ConnectorStatus[]>("/api/connectors") });
+    } catch {
+      /* keep the previous status */
+    }
+  },
+  loadBroker: async () => {
+    try {
+      set({ broker: await api<BrokerSnapshot>("/api/broker") });
+    } catch (e) {
+      set({ broker: { error: (e as Error).message } });
+    }
+  },
+  loadPipeline: async (force = false) => {
+    if (get().pipelineRunning) return;
+    set({ pipelineRunning: true });
+    try {
+      set({ pipeline: await api<PipelineRun>("/api/pipeline", { method: force ? "POST" : "GET" }) });
+    } catch (e) {
+      toast.error(`Pipeline failed: ${(e as Error).message}`);
+    } finally {
+      set({ pipelineRunning: false });
+    }
+  },
+  loadRules: async () => {
+    try {
+      set({ rules: await api<TradingRule[]>("/api/policies") });
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
+  },
+  setRules: (rules) => set({ rules }),
+}));

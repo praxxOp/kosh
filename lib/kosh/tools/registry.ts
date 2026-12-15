@@ -1,34 +1,48 @@
 import type OpenAI from "openai";
 import { z } from "zod";
 import type { ToolDef } from "./types";
-import { tallyTools } from "./tally";
 import { alpacaTools } from "./alpaca";
-import { bankTools } from "./bank";
-import { getRecommendations } from "../recommend";
+import { getPipeline } from "../pipeline";
+import { getStore } from "../store";
 import type { ServerId } from "../types";
 
 const koshTools: ToolDef[] = [
   {
     server: "kosh",
-    name: "kosh_get_recommendations",
+    name: "kosh_run_pipeline",
     description:
-      "Run the recommendation pipeline: scans live market data for liquid instruments (US T-bill ETFs and Indian liquid funds), scores them, and marks which are eligible under the treasury policy with a suggested allocation.",
-    inputSchema: z.object({}),
-    run: async () => {
-      const r = await getRecommendations();
+      "Run the market-data pipeline: fetches live prices for the instrument universe (US T-bill ETFs, equities, crypto via Alpaca; Indian liquid funds via AMFI), scores them on yield vs volatility, marks which are eligible under the user's trading rules, and suggests an allocation.",
+    inputSchema: z.object({ fresh: z.boolean().optional().describe("Force a new run instead of the last one (cached for 10 minutes)") }),
+    run: async ({ fresh }) => {
+      const r = await getPipeline(Boolean(fresh));
       return {
-        asOf: r.asOf,
-        suggestedAllocation: r.suggestedAllocation,
-        us: r.us.map(({ symbol, name, kind, price, annualized, volatility, eligible, excludedBy }) => ({
-          symbol, name, kind, price, annualizedPct: annualized?.toFixed(2), dailyVolPct: volatility?.toFixed(2), eligible, excludedBy,
+        ranAt: r.finishedAt,
+        suggestedAllocation: r.allocation,
+        us: r.us.map(({ symbol, name, kind, price, annualized, volatility, score, eligible, excludedBy }) => ({
+          symbol,
+          name,
+          kind,
+          price,
+          annualizedPct: annualized?.toFixed(2),
+          dailyVolPct: volatility?.toFixed(3),
+          score: score.toFixed(2),
+          eligible,
+          excludedBy: excludedBy ? `${excludedBy.ruleId} ${excludedBy.ruleTitle}` : undefined,
         })),
-        india: r.india.map(({ symbol, name, kind, annualized }) => ({ schemeCode: symbol, name, kind, annualizedPct: annualized?.toFixed(2) })),
+        indiaReference: r.india.slice(0, 5).map(({ name, kind, annualized }) => ({ name, kind, annualizedPct: annualized?.toFixed(2) })),
       };
     },
   },
+  {
+    server: "kosh",
+    name: "kosh_get_rules",
+    description: "The user's trading rules that every order is checked against: which are on, and their limits.",
+    inputSchema: z.object({}),
+    run: async () => (await getStore().listRules()).filter((r) => r.enabled).map(({ id, title, description, params }) => ({ id, title, description, params })),
+  },
 ];
 
-const ALL_TOOLS: ToolDef[] = [...tallyTools, ...alpacaTools, ...bankTools, ...koshTools];
+const ALL_TOOLS: ToolDef[] = [...alpacaTools, ...koshTools];
 
 export const toolByName = (name: string) => ALL_TOOLS.find((t) => t.name === name);
 

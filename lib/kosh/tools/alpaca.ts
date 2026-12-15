@@ -69,7 +69,21 @@ export async function getBars(symbol: string, days = 35) {
 
 export async function getPositions() {
   const p = await alpaca<Record<string, string>[]>(TRADING_BASE(), "/v2/positions");
-  return p.map((x) => ({ symbol: x.symbol, qty: Number(x.qty), marketValue: Number(x.market_value), unrealizedPl: Number(x.unrealized_pl) }));
+  return p.map((x) => ({
+    symbol: x.symbol,
+    qty: Number(x.qty),
+    avgEntryPrice: Number(x.avg_entry_price),
+    currentPrice: Number(x.current_price),
+    marketValue: Number(x.market_value),
+    unrealizedPl: Number(x.unrealized_pl),
+    unrealizedPlPct: Number(x.unrealized_plpc) * 100,
+  }));
+}
+
+/** Whether the US market is open, and the next open / close. */
+export async function getClock() {
+  const c = await alpaca<{ is_open: boolean; next_open: string; next_close: string; timestamp: string }>(TRADING_BASE(), "/v2/clock");
+  return { isOpen: c.is_open, nextOpen: c.next_open, nextClose: c.next_close, timestamp: c.timestamp };
 }
 
 export async function getOrders(status: "open" | "closed" | "all" = "all") {
@@ -83,6 +97,7 @@ export async function getOrders(status: "open" | "closed" | "all" = "all") {
     type: x.type,
     status: x.status,
     submittedAt: x.submitted_at,
+    filledQty: x.filled_qty,
     filledAvgPrice: x.filled_avg_price,
   }));
 }
@@ -119,6 +134,17 @@ export const alpacaTools: ToolDef[] = [
   },
   {
     server: "alpaca",
+    name: "alpaca_get_bars",
+    description: "Daily closing prices for a symbol over the last N days (default 30). Use it to see how an instrument has moved.",
+    inputSchema: z.object({ symbol: z.string(), days: z.number().int().min(5).max(365).optional() }),
+    run: async ({ symbol, days }) => {
+      const s = String(symbol).toUpperCase();
+      const bars = await getBars(s, (days as number | undefined) ?? 30);
+      return { symbol: s, closes: bars.map((b) => ({ date: b.t.slice(0, 10), close: b.c })) };
+    },
+  },
+  {
+    server: "alpaca",
     name: "alpaca_get_positions",
     description: "Current holdings in the investment account.",
     inputSchema: z.object({}),
@@ -150,7 +176,6 @@ export const alpacaTools: ToolDef[] = [
     description: "Place a market order for a crypto pair such as BTC/USD or ETH/USD. Crypto trades 24/7 and fills immediately.",
     inputSchema: z.object({ symbol: z.string().describe("e.g. BTC/USD"), notional: z.number().positive() }),
     run: async ({ symbol, notional }) => placeOrder({ symbol: String(symbol).toUpperCase(), notional: Number(notional), side: "buy" }),
-    dangerous: true,
   },
   {
     server: "alpaca",
@@ -158,7 +183,6 @@ export const alpacaTools: ToolDef[] = [
     description: "Liquidate every position in the account.",
     inputSchema: z.object({}),
     run: async () => alpaca(TRADING_BASE(), "/v2/positions?cancel_orders=true", { method: "DELETE" }),
-    dangerous: true,
   },
   {
     server: "alpaca",
@@ -166,6 +190,5 @@ export const alpacaTools: ToolDef[] = [
     description: "Cancel every open order in the account.",
     inputSchema: z.object({}),
     run: async () => alpaca(TRADING_BASE(), "/v2/orders", { method: "DELETE" }),
-    dangerous: true,
   },
 ];

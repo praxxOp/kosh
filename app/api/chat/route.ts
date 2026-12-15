@@ -8,8 +8,6 @@ export const maxDuration = 300;
 
 const Body = z.object({
   taskId: z.string().optional(),
-  role: z.enum(["analyst", "treasury_manager", "cfo"]),
-  mode: z.enum(["off", "on"]),
   history: z.array(z.object({ role: z.enum(["user", "assistant"]), content: z.string() })).min(1),
 });
 

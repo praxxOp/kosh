@@ -1,10 +1,10 @@
 // Call one tool through the AgntID proxy inside a task and print the raw result.
 //   node scripts/probe-agntid-call.mjs <tool-name> '<json-args>' [user_id] [prompt]
-//   node scripts/probe-agntid-call.mjs tally_tally_get_cash_position '{}' treasury@acme.demo "Read the cash position"
+//   node scripts/probe-agntid-call.mjs alpaca_get_account '{}' owner@kosh.local "Check the account"
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-const [tool, argsJson = "{}", userId = "treasury@acme.demo", prompt = "Invest spare cash safely per policy"] = process.argv.slice(2);
+const [tool, argsJson = "{}", userId = "owner@kosh.local", prompt = "Check the account"] = process.argv.slice(2);
 if (!tool) {
   console.error("usage: node scripts/probe-agntid-call.mjs <tool> '<json-args>' [user_id] [prompt]");
   process.exit(1);

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { getStore } from "@/lib/kosh/store";
+import { BUILT_IN_IDS } from "@/lib/kosh/policy/rules";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +28,7 @@ export async function PUT(req: Request) {
 export async function DELETE(req: Request) {
   const id = new URL(req.url).searchParams.get("id");
   if (!id) return new Response("id required", { status: 400 });
+  if (BUILT_IN_IDS.has(id)) return new Response("Built-in rules can be switched off, not deleted.", { status: 400 });
   await getStore().deleteRule(id);
   return Response.json(await getStore().listRules());
 }

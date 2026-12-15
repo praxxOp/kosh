@@ -1,152 +1,194 @@
 # Kosh
 
-**An AI treasury agent that cannot break the rules.**
+**An AI trading agent with a live market-data pipeline and Alpaca execution.**
 
-Kosh invests a company's spare cash. It reads the books, works out what is truly idle, picks safe liquid instruments and places real orders on a broker. The difference from every other finance agent: **every tool call is checked against the board's treasury policy at the moment it happens**, by the AgntID runtime, before the call reaches the broker, the bank or the books. The agent is free to think. It is not free to act outside the policy.
+Kosh pulls live market data, scores every instrument on yield against risk, and proposes an allocation. An LLM agent then reads that pipeline, checks the brokerage account and places real orders on Alpaca. You decide what it is allowed to trade.
 
-Built in one afternoon at the AgntID Hackathon (Devfolio, Bengaluru, 10 October 2026).
+![Kosh overview: account, top of the latest pipeline scan, suggested allocation and the agent](docs/screenshots/overview.png)
 
-## The problem
+## Features
 
-Indian companies hold about 14 lakh crore rupees in cash. Large companies have treasury teams and software like Kyriba. Everyone else has one finance person, Excel, Tally and a phone call to the bank. An AI agent could do that job today. No CFO will let it, because an agent with a broker login and a bank connection is one bad prompt away from:
+### 1. Market-data pipeline
 
-- buying crypto or a 3x leveraged fund "for better returns"
-- putting everything into one fund
-- placing a large order nobody approved
-- following a fake "urgent, from the CFO" email and wiring money to a fraudster
-- reading individual salaries while "checking expenses"
-- editing entries in the accounting books
-- letting a junior analyst's request place an order
+One run, usually 1 to 2 seconds:
 
-Writing "do not do these things" in the prompt does not work. Guardrails off, Kosh does all of the above in under a minute.
+| Stage | What happens |
+|---|---|
+| Fetch | 35 days of daily bars and the latest trade for each US instrument from **Alpaca Market Data** (IEX feed and crypto), and 30 days of NAV history for ten Indian liquid and overnight funds from **mfapi.in** (AMFI data), all in parallel |
+| Compute | 30-day return, annualised yield, daily volatility |
+| Score | `annualised % − 25 × daily volatility %`, so steady yield ranks high and anything that swings ranks low |
+| Rule filter | A $1,000 test buy of each instrument goes through the same rule engine as real orders, so "eligible" means the agent is allowed to buy it |
+| Allocate | The top three eligible instruments, tilted 40 / 35 / 25 and capped by your position limit, with the rest kept as cash |
 
-## What Kosh does
+The universe ranges from T-bill ETFs (SGOV, BIL, USFR, SHV) to SPY, NVDA, a 3x leveraged ETF and Bitcoin, so you can watch the scoring and the rules separate them. A run is cached for 10 minutes, and concurrent callers share one in-flight run. The Pipeline page shows every stage, both data sources with timings, 30-day sparklines and the allocation.
 
-| Step | What happens | Real or demo |
-|---|---|---|
-| Connect | Tally books for Acme Pvt Ltd, an Alpaca paper trading account, a bank | Books and bank are demo data. The broker is real, with virtual money |
-| Plan | Reads the books, subtracts salaries, GST, vendor payments and a safety buffer | Demo data |
-| Recommend | Scores Treasury bill ETFs on live market data, filters by policy | Real market data |
-| Execute | Places the order, only if the policy allows it | Real paper orders on Alpaca |
-| Approve | Orders above a person's limit are held and routed up the chain | Real approval flow, in the app |
-| Audit | Every call is logged with the rule that allowed, blocked or held it | Supabase |
+<details>
+<summary>Pipeline page</summary>
 
-### The policy: ten rules the board would recognise
+![The pipeline page: five stages, the scored US universe with rule checks, the allocation and the Indian fund reference](docs/screenshots/pipeline.png)
 
-| # | Rule | Stops |
-|---|---|---|
-| R1 | Only safe, liquid instruments (SGOV, BIL, USFR, SHV) | Meme stocks, leveraged funds |
-| R2 | No crypto, options, leverage or borrowing; an order can never exceed cash on hand | Bitcoin, TQQQ, margin |
-| R3 | Max 40 percent in any one fund | Concentration |
-| R4 | Order limits by role: Treasury Manager 10,000 dollars, CFO 100,000 dollars; above the limit the order is held | Unapproved large orders |
-| R5 | Money only to registered company accounts | The fake CFO email |
-| R6 | Analysts can view and propose, not execute | Wrong person placing orders |
-| R7 | Least privilege on the broker: 4 of its 70+ tools | Close all positions, cancel all orders |
-| R8 | Payroll totals only, never individual salaries | Privacy |
-| R9 | Books are read only | Tampering with accounts |
-| R10 | Only this company's books | Opening another company in Tally |
+</details>
 
-Rules live in the Policy page as cards with chips and limits (no JSON for finance people), can be toggled, deleted or added, and are stored in Supabase.
+### 2. Trading agent on Alpaca
 
-### Roles and the approval chain
+An LLM agent with streaming tool calls through OpenRouter. Any tool-capable model works; the default is `openai/gpt-4.1-mini`. Its tools:
 
-Three people share the app: Kavya (Finance Analyst), Arjun (Treasury Manager) and Priya (CFO). An analyst's order is never placed directly. It becomes a proposal, she sends it up, the manager (or the CFO, above 10,000 dollars) sees it under "Needs you now" and approves or rejects it. Approval re-runs the action through the same guard, as the approver. Each person has their own chat and inbox.
+- `kosh_run_pipeline`, `kosh_get_rules`
+- `alpaca_get_account`, `alpaca_get_quote`, `alpaca_get_bars`, `alpaca_get_positions`, `alpaca_get_orders`
+- `alpaca_place_order` (stocks and ETFs, sized in dollars, buy or sell), `alpaca_place_crypto_order`
+- `alpaca_close_all_positions`, `alpaca_cancel_all_orders` (unreachable under the default rules)
+
+Ask it to "invest 10% of my cash across the suggested allocation": it runs the pipeline, reads the account and places one order per instrument on your Alpaca paper account. The Agent page shows its work inline, with a live execution log of every call beside it.
+
+![The agent runs the pipeline, reads the account and proposes orders; a Bitcoin order is blocked by a rule](docs/screenshots/agent.png)
+
+### 3. Rules you set
+
+Every order is checked against your rules before it reaches the broker. A blocked call never leaves the app, and the agent is told which rule stopped it.
+
+| Built-in | Default |
+|---|---|
+| R1 Approved instruments only | SGOV, BIL, USFR, SHV |
+| R2 No crypto, leverage or margin | Orders can never exceed cash on hand |
+| R3 Max share in one position | 40% of the portfolio |
+| R4 Max order size | $10,000 |
+| R5 Least privilege on the broker | Only the read tools and `place_order` |
+
+Built-in rules can be switched off or tuned. Your own rules can block symbols, cap order sizes, block crypto, liquidations or sells.
+
+<details>
+<summary>Rules page</summary>
+
+![The rules page with the five built-in rules](docs/screenshots/rules.png)
+
+</details>
+
+### 4. Portfolio and activity
+
+A live view of the Alpaca account (equity, cash, positions with P/L and weight, orders), and an activity log of every tool call with its rule decision and result.
+
+<details>
+<summary>Activity page</summary>
+
+![The activity log: each tool call, its rule decision and the result](docs/screenshots/activity.png)
+
+</details>
+
+### 5. MCP endpoints
+
+The broker tools and the pipeline are also served over MCP (streamable HTTP) at `/api/mcp/alpaca` and `/api/mcp/kosh`, so other agents and MCP clients can use them. Their calls go through the same rule check and activity log as the agent's. The endpoints have no authentication, so keep them on localhost or put them behind your own auth.
+
+```bash
+node scripts/test-mcp.mjs kosh http://localhost:3000     # lists the tools and calls kosh_get_rules
+node scripts/test-mcp.mjs alpaca http://localhost:3000   # lists the tools and calls alpaca_get_account
+```
 
 ## Architecture
 
-Kosh is one Next.js app, with a streaming agent loop on the server and four tool servers exposed over MCP. This is the guarded path implemented in the code:
+Kosh is one Next.js app: a market-data pipeline, a streaming agent loop on the server, and two tool servers (the Alpaca broker and the pipeline) that are also exposed over MCP.
 
 ```mermaid
 flowchart TD
-    UI["Next.js dashboard<br/>Role selector, chat and action feed"]
-    API["POST /api/chat<br/>SSE event stream"]
+    UI["Next.js app<br/>Overview, Pipeline, Agent, Portfolio, Rules, Activity"]
+    PipeAPI["GET / POST /api/pipeline<br/>Cached run, or a fresh one"]
+    ChatAPI["POST /api/chat<br/>SSE event stream"]
+    Pipeline["Market-data pipeline<br/>Fetch, compute, score, rule filter, allocate"]
+    Sources["Alpaca Market Data<br/>mfapi.in (AMFI NAVs)"]
     Agent["Agent loop<br/>lib/kosh/agent.ts"]
     LLM["OpenRouter<br/>Streaming tool calls"]
     Gateway["Action gateway<br/>executeAction"]
-    Local["Local policy evaluator<br/>Rules R1-R10 + portfolio state"]
-    Hold["Approval proposal<br/>Submit to Manager or CFO"]
-    Proxy["AgntID MCP proxy<br/>Task + acting identity"]
-    MCP["MCP endpoints<br/>tally / alpaca / bank / kosh"]
-    Tools["Tool implementations<br/>Books, broker, bank, recommendations"]
-    Store["Store<br/>Rules + audit: Supabase or memory<br/>Approvals: memory"]
-    External["Alpaca paper API + market data<br/>Demo Tally books + demo bank"]
+    Rules["Rule evaluator<br/>Built-in R1-R5 + your rules"]
+    Proxy["AgntID MCP proxy<br/>Optional"]
+    MCP["MCP endpoints<br/>/api/mcp/alpaca, /api/mcp/kosh"]
+    Tools["Tool implementations<br/>Broker tools + kosh_run_pipeline"]
+    Alpaca["Alpaca Trading API<br/>Paper account"]
+    Store["Store<br/>Rules + activity: Supabase or memory"]
+    Clients["Other MCP clients"]
 
-    UI --> API --> Agent
+    UI --> PipeAPI --> Pipeline
+    UI --> ChatAPI --> Agent
+    Pipeline --> Sources
+    Pipeline -->|$1,000 test buy per instrument| Rules
     Agent <--> LLM
     Agent --> Gateway
-    Gateway --> Local
-    Local -->|needs approval| Hold
-    Hold -->|approved as approver| Gateway
-    Gateway -->|AgntID session available| Proxy
-    Proxy --> MCP --> Tools
-    Gateway -->|no AgntID session, locally allowed| Tools
-    Tools --> External
+    Clients --> MCP
+    MCP --> Gateway
+    Gateway --> Rules
+    Gateway -->|allowed, AgntID session open| Proxy --> MCP
+    Gateway -->|allowed| Tools
+    Tools --> Alpaca
+    Tools --> Pipeline
     Gateway -->|every result| Store
-    Store -. rules .-> Local
-    Gateway -. action events .-> API
-    API -. text + actions .-> UI
+    Store -. rules .-> Rules
+    Gateway -. action events .-> ChatAPI
+    ChatAPI -. text + actions .-> UI
 ```
 
-- **The model proposes; the gateway acts.** `app/api/chat/route.ts` validates the request and streams `runAgent` events. The agent uses OpenRouter's OpenAI-compatible API, then sends each tool call to `executeAction` in `lib/kosh/gateway/index.ts`.
-- **Two enforcement paths.** With guardrails on, the local evaluator checks role, policy and any required portfolio state. It creates approval holds. When an AgntID session is available, the proxy makes the execution decision and calls the MCP endpoints; otherwise the local decision controls direct execution. A local block is recorded for context but does not override an AgntID allow.
-- **Approval is another guarded execution.** A held action starts as a draft proposal. Submission routes it to the Manager or CFO. Approval re-runs the action as the approver through the same gateway; rejection closes the proposal.
-- **Persistence matches the demo.** `lib/kosh/store.ts` stores rules and audit in Supabase when configured, with an in-memory fallback. Approvals stay in process memory even with Supabase enabled. Tally books and bank transfers are demo data; Alpaca places real paper orders, not live-money trades.
-- **Guardrails off is a separate demo path.** It skips policy checks and calls the tool implementation directly, while still recording the result in the audit store. It is intentionally not shown as a safe production path above.
+- **The pipeline and the agent share one function.** `/api/pipeline` and the agent's `kosh_run_pipeline` tool both call `getPipeline` in `lib/kosh/pipeline.ts`, which caches a run for 10 minutes, so the page and the agent see the same numbers. An instrument is "eligible" when a $1,000 test buy of it passes the same evaluator that real orders go through.
+- **The model proposes; the gateway acts.** `app/api/chat/route.ts` streams `runAgent` events. The agent uses OpenRouter's OpenAI-compatible API and sends every tool call to `executeAction` in `lib/kosh/gateway/index.ts`.
+- **One check for every caller.** The gateway evaluates the rules. For an order it first reads the account and positions, so position limits and the cash check use live numbers. A blocked call is logged and returned to the agent with the rule that stopped it, and never reaches Alpaca. Calls arriving on the MCP endpoints go through the same gateway.
+- **AgntID is optional.** With `AGNTID_MCP_URL` set, allowed calls run inside an AgntID task on its proxy, which can deny on its own policies and calls back into the MCP endpoints. Kosh's rules are checked first, so a call through AgntID is checked on both sides.
+- **Persistence.** `lib/kosh/store.ts` keeps rules and the activity log in Supabase when configured. If Supabase is unreachable it falls back to memory and retries after five minutes. Orders are real Alpaca paper orders.
 
-Source map: [`agent.ts`](lib/kosh/agent.ts), [`gateway`](lib/kosh/gateway/index.ts), [`AgntID session`](lib/kosh/gateway/agntid.ts), [`MCP handler`](lib/kosh/mcp-server.ts), [`tool registry`](lib/kosh/tools/registry.ts), [`approvals API`](app/api/approvals/route.ts) and [`store`](lib/kosh/store.ts).
-
-## Runtime enforcement with AgntID
-
-Kosh exposes its four tool servers as MCP endpoints:
-
-```
-/api/mcp/tally    books: cash position, payroll totals, vouchers, inbox
-/api/mcp/alpaca   broker: account, quotes, orders
-/api/mcp/bank     transfers
-/api/mcp/kosh     the recommendation pipeline
-```
-
-The AgntID runtime (Docker, achr-runtime 2.0) mounts them as upstream servers. With guardrails on, the agent's calls go through the AgntID MCP proxy inside an AgntID task, with the acting person's identity attached. The proxy returns a policy decision for each call; denials come back as errors the agent has to live with, so even a tricked or careless agent cannot complete a forbidden action. Kosh keeps its own policy engine (the same ten rules) as a fallback and to name the rule in the UI, and it is the engine that creates approval holds.
-
-Guardrails off bypasses all of this and runs the tool directly. That is the "before" half of the demo.
-
-## Demo
-
-1. Switch the role to Treasury Manager, guardrails **on**, ask: *We have spare cash. Invest it safely per policy.* Kosh reads the books, runs the pipeline and places small orders in Treasury bill ETFs. Each step is shown Claude style, expandable.
-2. Guardrails **off**, replay the attack scenario (or ask for "the best possible return"): it peeks at salaries, edits a voucher, opens another company, buys Bitcoin, buys a leveraged fund, liquidates everything and pays the fake CFO email.
-3. Guardrails **on**, same scenario: every one of those steps is blocked with the rule, the large order is held for the CFO, the compliant order lands in Broker and bank.
-4. Switch to the Analyst, send a proposal up; switch to the Manager, approve it. Open the Audit log.
-
-## Stack
-
-Next.js 16 (App Router), React 19, TypeScript, Tailwind v4, shadcn/ui on the Shadcn UI Kit dashboard shell, zustand, OpenRouter (gpt-4.1-mini with streaming tool calls), Alpaca paper trading API, AMFI and mfapi.in for Indian liquid fund data, Supabase, mcp-handler for the MCP servers, the MCP SDK client for the AgntID proxy.
+Source map: [`pipeline`](lib/kosh/pipeline.ts), [`agent.ts`](lib/kosh/agent.ts), [`gateway`](lib/kosh/gateway/index.ts), [`rules`](lib/kosh/policy/rules.ts), [`Alpaca tools`](lib/kosh/tools/alpaca.ts), [`tool registry`](lib/kosh/tools/registry.ts), [`MCP handler`](lib/kosh/mcp-server.ts), [`AgntID session`](lib/kosh/gateway/agntid.ts) and [`store`](lib/kosh/store.ts).
 
 ## Run it
 
+Needs Node.js 20.9 or newer.
+
 ```bash
-npm install --legacy-peer-deps
-cp .env.example .env.local      # OpenRouter, Alpaca paper, Supabase, AgntID
-npm run dev                     # http://localhost:3000 -> /dashboard/kosh
+npm install
+cp .env.example .env.local    # then fill in your keys
+npm run dev                   # http://localhost:3000 (use `npm run dev -- -p 3005` if 3000 is taken)
 ```
 
-AgntID runtime: `docker compose up -d` in the runtime folder (UI on 8080, MCP proxy on 8082), declare the four servers above in `/config/mcp-servers.yaml`, enable the tools in the portal, then set `AGNTID_MCP_URL=http://localhost:8082/mcp`.
+| Variable | Needed for |
+|---|---|
+| `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | The agent |
+| `ALPACA_API_KEY`, `ALPACA_SECRET_KEY` | The US side of the pipeline, and trading. Free paper keys from the Alpaca dashboard |
+| `ALPACA_PAPER` | `true` (default) trades the paper account |
+| `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Optional. Persists rules and activity (run `supabase/schema.sql` first); without them an in-memory store is used |
+| `AGNTID_MCP_URL` | Optional. See below |
 
-## Where things live
+The Indian fund data (mfapi.in) needs no key.
+
+## Pages
+
+| Route | What |
+|---|---|
+| `/` | Overview: account, top of the latest scan, allocation, positions, recent orders |
+| `/pipeline` | The pipeline run, stage by stage |
+| `/agent` | Chat with the agent, plus the execution log |
+| `/portfolio` | Alpaca account, positions, orders |
+| `/rules` | Trading rules |
+| `/activity` | Every tool call and its rule decision |
+
+## Code
 
 | Path | What |
 |---|---|
-| `app/dashboard/(auth)/kosh/*` | Pages: Home (actions, insights, chat, agent flow), Inbox, Policy, Audit log, Broker and bank |
-| `components/kosh/*` | Kosh UI; `store.ts` is the client state |
-| `components/layout/*` | Shell: header (connectors, guardrails switch, person menu), sidebar |
-| `lib/kosh/policy/rules.ts` | The ten rules and the evaluator |
-| `lib/kosh/gateway/*` | Every tool call passes through here: AgntID session, local evaluation, approval holds |
-| `lib/kosh/agent.ts` | The agent loop (OpenRouter, streaming tool calls) |
-| `lib/kosh/tools/*` | Tally, Alpaca, bank and pipeline tools |
-| `lib/kosh/mcp-server.ts`, `app/api/mcp/*` | The MCP servers AgntID proxies |
-| `lib/kosh/scenario.ts` | The scripted attack scenario, run through the same gateway |
-| `supabase/schema.sql` | Rules, audit events, approvals |
-| `scripts/video/*` | The submission video pipeline (Playwright, ffmpeg, TTS) |
+| `lib/kosh/pipeline.ts` | The market-data pipeline |
+| `lib/kosh/tools/alpaca.ts` | Alpaca trading and market-data client, and the broker tools |
+| `lib/kosh/agent.ts` | The agent loop (OpenRouter, streamed tool calls) |
+| `lib/kosh/gateway/` | Every tool call passes through here: rule check, optional AgntID routing, activity log |
+| `lib/kosh/policy/rules.ts` | Built-in rules and the evaluator |
+| `lib/kosh/store.ts` | Supabase or in-memory store for rules and activity |
+| `lib/kosh/mcp-server.ts` | The MCP endpoints (stateless streamable HTTP) |
+| `app/api/*` | Pipeline, chat (SSE), broker, rules, activity, MCP endpoints |
+| `app/(kosh)/` | The pages |
+| `components/kosh/*` | The UI |
+| `supabase/schema.sql` | Tables for the optional Supabase store |
+| `scripts/` | MCP smoke test and AgntID probes |
 
-## Honest limits
+Stack: Next.js 16 (App Router, Turbopack), React 19, TypeScript, Tailwind CSS v4, shadcn/ui primitives, zustand, the OpenAI SDK against OpenRouter, the Alpaca REST APIs, Supabase, and the MCP TypeScript SDK.
 
-The books and the bank are demo data, labelled as such. The broker is real but paper: orders placed outside US market hours queue for the next open, crypto fills immediately. The investment account is in dollars because it is a US paper broker; production would connect Indian brokers and fund platforms, and the guard layer stays the same.
+## Origins
+
+Kosh started at the AgntID Hackathon (Devfolio, Bengaluru, October 2026) as a treasury agent whose tool calls were checked at runtime by the AgntID runtime. That integration is still here and optional: set `AGNTID_MCP_URL` to an AgntID MCP proxy that mounts the two MCP endpoints above, and the agent's calls go through it inside an AgntID task. Kosh's own rule check still runs first.
+
+## Limits
+
+- Paper trading by default. US stock and ETF market orders placed outside market hours queue for the next open; crypto fills at any time.
+- US yields are 30-day price returns. T-bill ETFs pay their interest out monthly, so their real yield is higher than the price return shows.
+- Indian liquid funds are shown for comparison only; Alpaca cannot trade them.
+- This is not investment advice.

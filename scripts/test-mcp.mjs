@@ -1,10 +1,10 @@
-// Smoke test for the MCP endpoints AgntID will proxy.
+// Smoke test for Kosh's MCP endpoints (/api/mcp/alpaca, /api/mcp/kosh).
 //   node scripts/test-mcp.mjs [server] [baseUrl]
-//   node scripts/test-mcp.mjs tally http://localhost:3000
+//   node scripts/test-mcp.mjs kosh http://localhost:3000
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
-const server = process.argv[2] ?? "tally";
+const server = process.argv[2] ?? "kosh";
 const base = process.argv[3] ?? "http://localhost:3000";
 const url = new URL(`${base}/api/mcp/${server}`);
 
@@ -13,7 +13,7 @@ await client.connect(new StreamableHTTPClientTransport(url));
 const { tools } = await client.listTools();
 console.log(`${server}: ${tools.length} tools →`, tools.map((t) => t.name).join(", "));
 
-const probe = { tally: ["tally_get_cash_position", {}], alpaca: ["alpaca_get_account", {}], bank: ["bank_list_accounts", {}], kosh: ["kosh_get_recommendations", {}] }[server];
+const probe = { alpaca: ["alpaca_get_account", {}], kosh: ["kosh_get_rules", {}] }[server];
 if (probe) {
   // AgntID injects _task_id into every forwarded call; the server must ignore it.
   const res = await client.callTool({ name: probe[0], arguments: { ...probe[1], _task_id: "smoke-task" } });
