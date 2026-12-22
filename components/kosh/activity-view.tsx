@@ -1,26 +1,38 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { RefreshCw, Trash2 } from "lucide-react";
+import { HistoryIcon, RefreshCwIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
+
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/kosh/client";
-import { ENGINE_LABELS, shortDateTime, summarizeInput, summarizeOutput, toolLabel } from "@/lib/kosh/labels";
+import { shortDateTime, summarizeInput, summarizeOutput, toolLabel } from "@/lib/kosh/labels";
+import { ORDER_TOOLS } from "@/lib/kosh/policy/rules";
 import type { ActionEvent } from "@/lib/kosh/types";
-import { DecisionTag, Empty, PageHeader, Panel, td, th } from "./ui";
+import { DecisionBadge, EmptyState, KpiCard, PageHeader, TableSkeleton, cardTable, tableContent } from "./ui";
 
 const FILTERS = [
   { id: "all", label: "All" },
   { id: "allowed", label: "Allowed" },
   { id: "blocked", label: "Blocked" },
-  { id: "error", label: "Errors" },
+  { id: "error", label: "Errors" }
 ];
 
 export function ActivityView() {
   const [rows, setRows] = useState<ActionEvent[] | undefined>();
   const [filter, setFilter] = useState("all");
-  const load = useCallback(() => api<ActionEvent[]>("/api/audit?limit=300").then(setRows).catch((e) => toast.error(e.message)), []);
+  const load = useCallback(
+    () =>
+      api<ActionEvent[]>("/api/audit?limit=300")
+        .then(setRows)
+        .catch((e) => toast.error(e.message)),
+    []
+  );
   useEffect(() => {
     void load();
     const t = setInterval(load, 10_000);
@@ -28,82 +40,105 @@ export function ActivityView() {
   }, [load]);
 
   const clear = async () => {
-    await api("/api/audit", { method: "DELETE" });
-    await load();
-    toast.success("Activity cleared");
+    try {
+      await api("/api/audit", { method: "DELETE" });
+      setRows([]);
+      toast.success("Activity cleared");
+    } catch (e) {
+      toast.error((e as Error).message);
+    }
   };
 
-  const visible = (rows ?? []).filter((r) => filter === "all" || r.decision === filter);
-  const count = (id: string) => (rows ?? []).filter((r) => id === "all" || r.decision === id).length;
+  const all = rows ?? [];
+  const visible = all.filter((r) => filter === "all" || r.decision === filter);
+  const count = (id: string) => all.filter((r) => id === "all" || r.decision === id).length;
+  const orders = all.filter((r) => ORDER_TOOLS.has(r.tool));
+  const placed = orders.filter((r) => r.decision === "allowed").length;
+  const stopped = orders.filter((r) => r.decision === "blocked").length;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 lg:space-y-6">
       <PageHeader
-        eyebrow="Trade log"
         title="Activity"
         description="Every tool call the agent made: what it tried, the rule check, and what came back from the broker or the pipeline."
         actions={
           <>
             <Button variant="outline" onClick={load}>
-              <RefreshCw /> Refresh
+              <RefreshCwIcon /> Refresh
             </Button>
-            <Button variant="outline" onClick={clear} disabled={!rows?.length}>
-              <Trash2 /> Clear
+            <Button variant="outline" onClick={clear} disabled={!all.length}>
+              <Trash2Icon /> Clear
             </Button>
           </>
         }
       />
-      <Panel
-        title={
-          <div className="flex rounded-md border p-0.5">
-            {FILTERS.map((f) => (
-              <button
-                key={f.id}
-                type="button"
-                onClick={() => setFilter(f.id)}
-                className={cn("rounded-sm px-2.5 py-1 text-xs transition-colors", filter === f.id ? "bg-muted text-foreground font-medium" : "text-muted-foreground hover:text-foreground")}>
-                {f.label} <span className="text-muted-foreground font-mono">{count(f.id)}</span>
-              </button>
-            ))}
-          </div>
-        }>
-        {rows && visible.length === 0 ? (
-          <Empty title="Nothing here yet">Ask the agent to do something and each call it makes lands in this log.</Empty>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm">
-              <thead className="border-b">
-                <tr>
-                  <th className={th}>Time</th>
-                  <th className={th}>Action</th>
-                  <th className={th}>Details</th>
-                  <th className={th}>Decision</th>
-                  <th className={th}>Rule</th>
-                  <th className={th}>Result</th>
-                  <th className={th}>Checked by</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y">
-                {visible.map((r) => (
-                  <tr key={r.id} className="hover:bg-muted/40">
-                    <td className={cn(td, "text-muted-foreground font-mono text-xs whitespace-nowrap")}>{shortDateTime(r.ts)}</td>
-                    <td className={cn(td, "font-medium whitespace-nowrap")}>{toolLabel(r.tool)}</td>
-                    <td className={cn(td, "font-mono text-xs whitespace-nowrap")}>{summarizeInput(r) || "—"}</td>
-                    <td className={td}>
-                      <DecisionTag decision={r.decision} />
-                    </td>
-                    <td className={cn(td, "whitespace-nowrap")}>{r.ruleId ? <span className="text-loss">{`${r.ruleId} · ${r.ruleTitle}`}</span> : <span className="text-muted-foreground">—</span>}</td>
-                    <td className={cn(td, "text-muted-foreground max-w-96 truncate text-xs")} title={r.decision === "allowed" ? undefined : r.reason}>
-                      {(r.decision === "allowed" ? summarizeOutput(r) : r.reason) ?? "—"}
-                    </td>
-                    <td className={cn(td, "text-muted-foreground text-xs whitespace-nowrap")}>{ENGINE_LABELS[r.engine] ?? r.engine}</td>
-                  </tr>
+
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-3 lg:gap-6">
+        <KpiCard title="Tool calls" value={rows ? all.length : "—"} sub="Logged in this store" badge={<Badge variant="outline">Last 300</Badge>} />
+        <KpiCard title="Orders placed" value={rows ? placed : "—"} sub="Allowed by your rules and sent to Alpaca" badge={<Badge variant="success">Allowed</Badge>} />
+        <KpiCard title="Orders stopped" value={rows ? stopped : "—"} sub="Blocked before they reached the broker" badge={<Badge variant="destructive">Blocked</Badge>} />
+      </div>
+
+      <Card>
+        <CardHeader>
+          <CardTitle>Tool calls</CardTitle>
+          <CardDescription>Newest first, refreshed every 10 seconds</CardDescription>
+          <CardAction>
+            <Tabs value={filter} onValueChange={setFilter}>
+              <TabsList>
+                {FILTERS.map((f) => (
+                  <TabsTrigger key={f.id} value={f.id}>
+                    {f.label}
+                    <span className="text-muted-foreground tabular-nums">{count(f.id)}</span>
+                  </TabsTrigger>
                 ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </Panel>
+              </TabsList>
+            </Tabs>
+          </CardAction>
+        </CardHeader>
+        <CardContent className={tableContent}>
+          {!rows ? (
+            <TableSkeleton />
+          ) : visible.length === 0 ? (
+            <EmptyState icon={HistoryIcon} title="Nothing here yet">
+              Ask the agent to do something and each call it makes lands in this log.
+            </EmptyState>
+          ) : (
+            <Table className={cn("min-w-[960px]", cardTable)}>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Time</TableHead>
+                  <TableHead>Action</TableHead>
+                  <TableHead>Details</TableHead>
+                  <TableHead>Decision</TableHead>
+                  <TableHead>Rule</TableHead>
+                  <TableHead>Result</TableHead>
+                  <TableHead>Source</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {visible.map((r) => (
+                  <TableRow key={r.id}>
+                    <TableCell className="text-muted-foreground whitespace-nowrap">{shortDateTime(r.ts)}</TableCell>
+                    <TableCell className="font-medium whitespace-nowrap">{toolLabel(r.tool)}</TableCell>
+                    <TableCell className="font-mono text-xs whitespace-nowrap">{summarizeInput(r) || "—"}</TableCell>
+                    <TableCell>
+                      <DecisionBadge decision={r.decision} />
+                    </TableCell>
+                    <TableCell className="whitespace-nowrap">{r.ruleId ? <span className="text-red-600">{`${r.ruleId} · ${r.ruleTitle}`}</span> : <span className="text-muted-foreground">—</span>}</TableCell>
+                    <TableCell className="text-muted-foreground max-w-96 truncate text-xs" title={r.decision === "allowed" ? undefined : r.reason}>
+                      {(r.decision === "allowed" ? summarizeOutput(r) : r.reason) ?? "—"}
+                    </TableCell>
+                    <TableCell>
+                      <Badge variant="outline">{r.taskId.startsWith("mcp-") ? "MCP" : "Agent"}</Badge>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
     </div>
   );
 }

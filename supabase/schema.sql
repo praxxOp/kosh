@@ -5,21 +5,18 @@ create table if not exists policy_rules (
   id          text primary key,
   title       text not null,
   description text not null default '',
-  category    text not null check (category in ('money','data','access')),
+  category    text not null check (category in ('money','access')),
   enabled     boolean not null default true,
   params      jsonb not null default '{}'::jsonb,
-  source      text not null default 'custom' check (source in ('board','company','custom')),  -- board = built-in
+  source      text not null default 'custom' check (source in ('board','custom')),  -- board = built-in
   created_at  timestamptz not null default now()
 );
 
--- One row per tool call the agent made.
+-- One row per tool call the agent (or an MCP client) made.
 create table if not exists audit_events (
   id          text primary key,
   task_id     text not null,
   ts          timestamptz not null default now(),
-  role        text not null default 'owner',   -- kept from the hackathon build, which had roles
-  mode        text not null default 'on',      -- kept from the hackathon build, which could run unchecked
-  engine      text not null,                   -- local | agntid
   server      text not null,                   -- alpaca | kosh
   tool        text not null,
   input       jsonb not null default '{}'::jsonb,
@@ -27,8 +24,7 @@ create table if not exists audit_events (
   rule_id     text,
   rule_title  text,
   reason      text,
-  output      jsonb,
-  approval_id text
+  output      jsonb
 );
 create index if not exists audit_events_ts on audit_events (ts desc);
 create index if not exists audit_events_task on audit_events (task_id);

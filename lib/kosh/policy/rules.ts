@@ -1,4 +1,5 @@
-import type { TradingRule } from "../types";
+import type { ServerId, TradingRule } from "../types";
+import { usd } from "../labels";
 
 /**
  * The trading rules every order is checked against before it reaches the broker.
@@ -63,10 +64,11 @@ export const DEFAULT_RULES: TradingRule[] = [
 
 export const BUILT_IN_IDS = new Set(DEFAULT_RULES.map((r) => r.id));
 
-const ORDER_TOOLS = new Set(["alpaca_place_order", "alpaca_place_crypto_order"]);
+/** The broker tools that send an order. */
+export const ORDER_TOOLS: ReadonlySet<string> = new Set(["alpaca_place_order", "alpaca_place_crypto_order"]);
 
 export interface EvalContext {
-  server: string;
+  server: ServerId;
   tool: string;
   input: Record<string, unknown>;
   account?: { cash: number; portfolioValue: number };
@@ -79,8 +81,6 @@ export interface EvalResult {
   ruleTitle?: string;
   reason?: string;
 }
-
-const usd = (n: number) => `$${n.toLocaleString("en-US", { maximumFractionDigits: 0 })}`;
 
 /** Evaluate rules in order; the first rule that fires blocks the call. */
 export function evaluate(rules: TradingRule[], ctx: EvalContext): EvalResult {
@@ -127,7 +127,8 @@ export function evaluate(rules: TradingRule[], ctx: EvalContext): EvalResult {
     const maxPct = Number(r3.params.maxPctPerFund ?? 40);
     const existing = ctx.positions?.find((p) => p.symbol === symbol)?.marketValue ?? 0;
     const total = ctx.account.portfolioValue || ctx.account.cash;
-    const pct = ((existing + notional) / total) * 100;
+    // An empty account has nothing to fund the order with, so whatever it buys is the whole portfolio.
+    const pct = total > 0 ? ((existing + notional) / total) * 100 : 100;
     if (pct > maxPct) return block(r3, `${symbol} would be ${pct.toFixed(0)}% of the portfolio (limit ${maxPct}%).`);
   }
 

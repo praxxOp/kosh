@@ -8,18 +8,20 @@ const Rule = z.object({
   id: z.string().min(1),
   title: z.string().min(1),
   description: z.string().default(""),
-  category: z.enum(["money", "data", "access"]),
+  category: z.enum(["money", "access"]),
   enabled: z.boolean().default(true),
   params: z.record(z.string(), z.unknown()).default({}),
-  source: z.enum(["board", "company", "custom"]).default("custom"),
+  source: z.enum(["board", "custom"]).default("custom"),
 });
+
+const body = (req: Request): Promise<unknown> => req.json().catch(() => undefined);
 
 export async function GET() {
   return Response.json(await getStore().listRules());
 }
 
 export async function PUT(req: Request) {
-  const parsed = Rule.safeParse(await req.json());
+  const parsed = Rule.safeParse(await body(req));
   if (!parsed.success) return new Response(parsed.error.message, { status: 400 });
   await getStore().upsertRule(parsed.data);
   return Response.json(await getStore().listRules());
@@ -34,8 +36,8 @@ export async function DELETE(req: Request) {
 }
 
 export async function POST(req: Request) {
-  const body = (await req.json()) as { action?: string };
-  if (body.action === "reset") {
+  const { action } = ((await body(req)) ?? {}) as { action?: string };
+  if (action === "reset") {
     await getStore().resetRules();
     return Response.json(await getStore().listRules());
   }

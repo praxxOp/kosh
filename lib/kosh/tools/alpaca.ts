@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { ToolDef } from "./types";
+import type { Account, MarketClock, Order, Position } from "../types";
 
 /**
  * Thin wrappers over the Alpaca REST API. Paper trading by default.
@@ -26,7 +27,7 @@ async function alpaca<T>(base: string, path: string, init?: RequestInit): Promis
 
 const isCrypto = (symbol: string) => symbol.includes("/");
 
-export async function getAccount() {
+export async function getAccount(): Promise<Account> {
   const a = await alpaca<Record<string, string>>(TRADING_BASE(), "/v2/account");
   return {
     id: a.id,
@@ -67,7 +68,7 @@ export async function getBars(symbol: string, days = 35) {
   return d.bars ?? [];
 }
 
-export async function getPositions() {
+export async function getPositions(): Promise<Position[]> {
   const p = await alpaca<Record<string, string>[]>(TRADING_BASE(), "/v2/positions");
   return p.map((x) => ({
     symbol: x.symbol,
@@ -81,12 +82,12 @@ export async function getPositions() {
 }
 
 /** Whether the US market is open, and the next open / close. */
-export async function getClock() {
+export async function getClock(): Promise<MarketClock> {
   const c = await alpaca<{ is_open: boolean; next_open: string; next_close: string; timestamp: string }>(TRADING_BASE(), "/v2/clock");
   return { isOpen: c.is_open, nextOpen: c.next_open, nextClose: c.next_close, timestamp: c.timestamp };
 }
 
-export async function getOrders(status: "open" | "closed" | "all" = "all") {
+export async function getOrders(status: "open" | "closed" | "all" = "all"): Promise<Order[]> {
   const o = await alpaca<Record<string, string>[]>(TRADING_BASE(), `/v2/orders?status=${status}&limit=20&direction=desc`);
   return o.map((x) => ({
     id: x.id,

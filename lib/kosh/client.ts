@@ -1,6 +1,6 @@
 "use client";
 
-/** Browser helpers: JSON fetch and an SSE reader for the agent / scenario streams. */
+/** Browser helpers: JSON fetch and an SSE reader for the agent stream. */
 
 export async function api<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, { ...init, headers: { "content-type": "application/json", ...(init?.headers ?? {}) } });

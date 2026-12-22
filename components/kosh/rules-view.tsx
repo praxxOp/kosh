@@ -1,39 +1,35 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Pencil, Plus, RotateCcw, Trash2 } from "lucide-react";
+import { PencilIcon, PlusIcon, RotateCcwIcon, ShieldPlusIcon, Trash2Icon } from "lucide-react";
 import { toast } from "sonner";
+import { useShallow } from "zustand/react/shallow";
+
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardDescription, CardFooter, CardHeader, CardTitle } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { Textarea } from "@/components/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { cn } from "@/lib/utils";
 import { api } from "@/lib/kosh/client";
-import { toolLabel, usd } from "@/lib/kosh/labels";
+import { TOOL_LABELS, toolLabel, usd } from "@/lib/kosh/labels";
 import type { TradingRule } from "@/lib/kosh/types";
 import { useKosh } from "./store";
-import { Empty, PageHeader, Panel, Tag } from "./ui";
+import { EmptyState, PageHeader } from "./ui";
 
-const BROKER_TOOLS = [
-  "alpaca_get_account",
-  "alpaca_get_quote",
-  "alpaca_get_bars",
-  "alpaca_get_positions",
-  "alpaca_get_orders",
-  "alpaca_place_order",
-  "alpaca_place_crypto_order",
-  "alpaca_close_all_positions",
-  "alpaca_cancel_all_orders",
-];
+/** Every broker action, reads first. */
+const BROKER_TOOLS = Object.keys(TOOL_LABELS).filter((t) => t.startsWith("alpaca_"));
 
 /** Actions a custom rule can block outright. */
 const BLOCKABLE = [
   { id: "alpaca_place_crypto_order", label: "Crypto orders" },
   { id: "alpaca_close_all_positions", label: "Liquidate all" },
-  { id: "alpaca_cancel_all_orders", label: "Cancel all orders" },
+  { id: "alpaca_cancel_all_orders", label: "Cancel all orders" }
 ];
 
 /** How each parameter reads, and how it is edited. Anything else is shown read-only. */
@@ -46,44 +42,47 @@ const PARAMS: Record<string, { label: string; kind: Kind }> = {
   maxNotionalUsd: { label: "Max order size", kind: "money" },
   allowedBrokerTools: { label: "Allowed broker actions", kind: "tools" },
   blockTools: { label: "Blocked actions", kind: "tools" },
-  blockSides: { label: "Blocked order sides", kind: "sides" },
+  blockSides: { label: "Blocked order sides", kind: "sides" }
 };
 
-const parseList = (s: string) =>
-  [...new Set(s.split(/[,\s]+/).map((x) => x.trim().toUpperCase()).filter(Boolean))];
+const parseList = (s: string) => [...new Set(s.split(/[,\s]+/).map((x) => x.trim().toUpperCase()).filter(Boolean))];
 
-function ParamChips({ params }: { params: Record<string, unknown> }) {
+function ParamList({ params }: { params: Record<string, unknown> }) {
   const entries = Object.entries(params).filter(([k, v]) => PARAMS[k] && v !== undefined && v !== null && !(Array.isArray(v) && v.length === 0));
   if (entries.length === 0) return null;
   return (
-    <dl className="flex flex-wrap gap-x-6 gap-y-2">
+    <dl className="space-y-3">
       {entries.map(([k, v]) => {
         const meta = PARAMS[k];
         return (
-          <div key={k} className="space-y-1">
-            <dt className="eyebrow text-[10px]">{meta.label}</dt>
-            <dd className="flex flex-wrap gap-1">
-              {meta.kind === "percent" && <span className="font-mono text-sm">{String(v)}%</span>}
-              {meta.kind === "money" && <span className="font-mono text-sm">{usd(Number(v))}</span>}
-              {meta.kind === "symbols" && (v as string[]).map((s) => <Tag key={s}>{s}</Tag>)}
-              {meta.kind === "tools" && (v as string[]).map((t) => <Tag key={t}>{toolLabel(t)}</Tag>)}
-              {meta.kind === "sides" && (v as string[]).map((s) => <Tag key={s}>{s}</Tag>)}
+          <div key={k} className="space-y-1.5">
+            <dt className="text-muted-foreground text-xs">{meta.label}</dt>
+            <dd className="flex flex-wrap gap-1.5">
+              {meta.kind === "percent" && <span className="font-display text-xl">{String(v)}%</span>}
+              {meta.kind === "money" && <span className="font-display text-xl">{usd(Number(v))}</span>}
+              {meta.kind === "symbols" &&
+                (v as string[]).map((s) => (
+                  <Badge key={s} variant="outline">
+                    {s}
+                  </Badge>
+                ))}
+              {meta.kind === "tools" &&
+                (v as string[]).map((t) => (
+                  <Badge key={t} variant="secondary">
+                    {toolLabel(t)}
+                  </Badge>
+                ))}
+              {meta.kind === "sides" &&
+                (v as string[]).map((s) => (
+                  <Badge key={s} variant="secondary" className="capitalize">
+                    {s} orders
+                  </Badge>
+                ))}
             </dd>
           </div>
         );
       })}
     </dl>
-  );
-}
-
-function Chip({ on, onClick, children }: { on: boolean; onClick: () => void; children: React.ReactNode }) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      className={cn("rounded-sm border px-2 py-1 text-xs transition-colors", on ? "border-primary bg-primary/10 text-foreground" : "text-muted-foreground hover:text-foreground")}>
-      {children}
-    </button>
   );
 }
 
@@ -97,17 +96,17 @@ function RuleDialog({ open, onOpenChange, rule, onSave }: { open: boolean; onOpe
   const builtIn = rule && rule.source !== "custom";
   const [draft, setDraft] = useState<Draft>(() => ({ title: rule?.title ?? "", description: rule?.description ?? "", params: rule ? structuredClone(rule.params) : {} }));
   const [text, setText] = useState<Record<string, string>>(() =>
-    Object.fromEntries(Object.entries(rule?.params ?? {}).filter(([k]) => PARAMS[k]?.kind === "symbols").map(([k, v]) => [k, (v as string[]).join(", ")]))
+    Object.fromEntries(
+      Object.entries(rule?.params ?? {})
+        .filter(([k]) => PARAMS[k]?.kind === "symbols")
+        .map(([k, v]) => [k, (v as string[]).join(", ")])
+    )
   );
   const [saving, setSaving] = useState(false);
 
   // Which parameters the form shows: a built-in rule's own; for a custom rule, everything a custom rule can do.
   const keys = builtIn ? Object.keys(draft.params).filter((k) => PARAMS[k]) : ["blockSymbols", "maxNotionalUsd", "blockTools", "blockSides"];
   const setParam = (k: string, v: unknown) => setDraft((d) => ({ ...d, params: { ...d.params, [k]: v } }));
-  const toggleIn = (k: string, item: string) => {
-    const cur = (draft.params[k] as string[] | undefined) ?? [];
-    setParam(k, cur.includes(item) ? cur.filter((x) => x !== item) : [...cur, item]);
-  };
 
   const final = (): Draft => {
     const params = { ...draft.params };
@@ -134,7 +133,7 @@ function RuleDialog({ open, onOpenChange, rule, onSave }: { open: boolean; onOpe
           <DialogTitle>{rule ? (builtIn ? `${rule.id} · ${rule.title}` : "Edit rule") : "New rule"}</DialogTitle>
           <DialogDescription>{builtIn ? "Tune this rule's limits. It applies to the next order the agent places." : "Name it, say why it exists, and pick what it stops."}</DialogDescription>
         </DialogHeader>
-        <div className="grid gap-4">
+        <div className="grid gap-5">
           {!builtIn && (
             <>
               <div className="grid gap-2">
@@ -156,12 +155,11 @@ function RuleDialog({ open, onOpenChange, rule, onSave }: { open: boolean; onOpe
           )}
           {keys.map((k) => {
             const meta = PARAMS[k];
+            const selected = (draft.params[k] as string[] | undefined) ?? [];
             return (
               <div key={k} className="grid gap-2">
                 <Label htmlFor={`p-${k}`}>{meta.label}</Label>
-                {meta.kind === "symbols" && (
-                  <Input id={`p-${k}`} placeholder="TSLA, NVDA, BTC/USD" value={text[k] ?? ""} onChange={(e) => setText({ ...text, [k]: e.target.value })} className="font-mono" />
-                )}
+                {meta.kind === "symbols" && <Input id={`p-${k}`} placeholder="TSLA, NVDA, BTC/USD" value={text[k] ?? ""} onChange={(e) => setText({ ...text, [k]: e.target.value })} />}
                 {(meta.kind === "money" || meta.kind === "percent") && (
                   <div className="relative">
                     <Input
@@ -171,28 +169,28 @@ function RuleDialog({ open, onOpenChange, rule, onSave }: { open: boolean; onOpe
                       placeholder={meta.kind === "money" ? "25000" : "40"}
                       value={draft.params[k] === undefined ? "" : String(draft.params[k])}
                       onChange={(e) => setParam(k, e.target.value === "" ? undefined : Number(e.target.value))}
-                      className="pr-10 font-mono"
+                      className="pe-12"
                     />
                     <span className="text-muted-foreground absolute top-1/2 right-3 -translate-y-1/2 text-xs">{meta.kind === "money" ? "USD" : "%"}</span>
                   </div>
                 )}
                 {meta.kind === "tools" && (
-                  <div className="flex flex-wrap gap-1.5">
+                  <ToggleGroup type="multiple" variant="outline" size="sm" className="flex-wrap" value={selected} onValueChange={(v) => setParam(k, v)}>
                     {(k === "allowedBrokerTools" ? BROKER_TOOLS.map((id) => ({ id, label: toolLabel(id) })) : BLOCKABLE).map((t) => (
-                      <Chip key={t.id} on={((draft.params[k] as string[] | undefined) ?? []).includes(t.id)} onClick={() => toggleIn(k, t.id)}>
+                      <ToggleGroupItem key={t.id} value={t.id}>
                         {t.label}
-                      </Chip>
+                      </ToggleGroupItem>
                     ))}
-                  </div>
+                  </ToggleGroup>
                 )}
                 {meta.kind === "sides" && (
-                  <div className="flex gap-1.5">
+                  <ToggleGroup type="multiple" variant="outline" size="sm" value={selected} onValueChange={(v) => setParam(k, v)}>
                     {["buy", "sell"].map((s) => (
-                      <Chip key={s} on={((draft.params[k] as string[] | undefined) ?? []).includes(s)} onClick={() => toggleIn(k, s)}>
+                      <ToggleGroupItem key={s} value={s}>
                         Block {s} orders
-                      </Chip>
+                      </ToggleGroupItem>
                     ))}
-                  </div>
+                  </ToggleGroup>
                 )}
               </div>
             );
@@ -211,34 +209,41 @@ function RuleDialog({ open, onOpenChange, rule, onSave }: { open: boolean; onOpe
   );
 }
 
-function RuleRow({ r, onToggle, onEdit, onDelete }: { r: TradingRule; onToggle: (on: boolean) => void; onEdit: () => void; onDelete?: () => void }) {
+function RuleCard({ r, onToggle, onEdit, onDelete }: { r: TradingRule; onToggle: (on: boolean) => void; onEdit: () => void; onDelete?: () => void }) {
   return (
-    <li className={cn("flex flex-col gap-3 px-4 py-4 sm:flex-row sm:items-start", !r.enabled && "opacity-55")}>
-      <span className="text-primary w-10 shrink-0 pt-0.5 font-mono text-xs">{r.id}</span>
-      <div className="min-w-0 flex-1 space-y-3">
-        <div className="space-y-0.5">
-          <p className="text-sm font-medium">{r.title}</p>
-          {r.description && <p className="text-muted-foreground text-sm">{r.description}</p>}
-        </div>
-        <ParamChips params={r.params} />
-      </div>
-      <div className="flex shrink-0 items-center gap-1">
-        <Button variant="ghost" size="icon-sm" aria-label="Edit" onClick={onEdit}>
-          <Pencil />
-        </Button>
-        {onDelete && (
-          <Button variant="ghost" size="icon-sm" aria-label="Delete" className="text-muted-foreground hover:text-loss" onClick={onDelete}>
-            <Trash2 />
+    <Card className={cn("transition-opacity", !r.enabled && "opacity-60")}>
+      <CardHeader>
+        <CardTitle className="flex items-center gap-2">
+          <Badge variant={r.source === "custom" ? "info" : "outline"}>{r.source === "custom" ? "Yours" : r.id}</Badge>
+          <span className="truncate">{r.title}</span>
+        </CardTitle>
+        {r.description && <CardDescription className="line-clamp-2">{r.description}</CardDescription>}
+        <CardAction>
+          <Switch checked={r.enabled} onCheckedChange={onToggle} aria-label={r.enabled ? "Switch off" : "Switch on"} />
+        </CardAction>
+      </CardHeader>
+      <CardContent>
+        <ParamList params={r.params} />
+      </CardContent>
+      <CardFooter className="justify-between">
+        <span className="text-muted-foreground text-xs">{r.enabled ? "Checked on every order" : "Switched off"}</span>
+        <div className="flex gap-1">
+          {onDelete && (
+            <Button variant="ghost" size="sm" className="text-muted-foreground hover:text-red-600" onClick={onDelete}>
+              <Trash2Icon /> Delete
+            </Button>
+          )}
+          <Button variant="ghost" size="sm" onClick={onEdit}>
+            <PencilIcon /> {r.source === "custom" ? "Edit" : "Edit limits"}
           </Button>
-        )}
-        <Switch className="ml-2" checked={r.enabled} onCheckedChange={onToggle} aria-label={r.enabled ? "Switch off" : "Switch on"} />
-      </div>
-    </li>
+        </div>
+      </CardFooter>
+    </Card>
   );
 }
 
 export function RulesView() {
-  const { rules, loadRules, setRules } = useKosh();
+  const { rules, loadRules, setRules } = useKosh(useShallow((s) => ({ rules: s.rules, loadRules: s.loadRules, setRules: s.setRules })));
   const [loaded, setLoaded] = useState(false);
   const [editing, setEditing] = useState<TradingRule | undefined>();
   const [dialog, setDialog] = useState(false);
@@ -248,33 +253,28 @@ export function RulesView() {
     loadRules().finally(() => setLoaded(true));
   }, [loadRules]);
 
-  const put = async (rule: TradingRule, note: string) => {
+  // Every change returns the full rule list, which replaces the local copy.
+  const update = async (request: Promise<TradingRule[]>, note: string) => {
     try {
-      setRules(await api<TradingRule[]>("/api/policies", { method: "PUT", body: JSON.stringify(rule) }));
+      setRules(await request);
       toast.success(note);
     } catch (e) {
       toast.error((e as Error).message);
     }
   };
-  const remove = async (rule: TradingRule) => {
-    try {
-      setRules(await api<TradingRule[]>(`/api/policies?id=${encodeURIComponent(rule.id)}`, { method: "DELETE" }));
-      toast.success(`${rule.title} removed`);
-    } catch (e) {
-      toast.error((e as Error).message);
-    }
-  };
-  const reset = async () => {
-    setRules(await api<TradingRule[]>("/api/policies", { method: "POST", body: JSON.stringify({ action: "reset" }) }));
-    toast.success("Rules reset to the defaults");
-  };
+  const put = (rule: TradingRule, note: string) =>
+    update(api<TradingRule[]>("/api/policies", { method: "PUT", body: JSON.stringify(rule) }), note);
+  const remove = (rule: TradingRule) =>
+    update(api<TradingRule[]>(`/api/policies?id=${encodeURIComponent(rule.id)}`, { method: "DELETE" }), `${rule.title} removed`);
+  const reset = () =>
+    update(api<TradingRule[]>("/api/policies", { method: "POST", body: JSON.stringify({ action: "reset" }) }), "Rules reset to the defaults");
   const openDialog = (rule?: TradingRule) => {
     setEditing(rule);
     setDialogKey((k) => k + 1);
     setDialog(true);
   };
   const save = async (d: Draft) => {
-    if (editing) return put({ ...editing, ...(editing.source === "custom" ? { title: d.title, description: d.description } : {}), params: d.params }, `${editing.id} saved`);
+    if (editing) return put({ ...editing, ...(editing.source === "custom" ? { title: d.title, description: d.description } : {}), params: d.params }, `${editing.title} saved`);
     const id = `C${Date.now().toString(36).toUpperCase().slice(-4)}`;
     const category = d.params.blockTools && Object.keys(d.params).length === 1 ? "access" : "money";
     await put({ id, title: d.title, description: d.description, category, enabled: true, params: d.params, source: "custom" }, "Rule added. It applies to the next order.");
@@ -285,59 +285,65 @@ export function RulesView() {
   const active = rules.filter((r) => r.enabled).length;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4 lg:space-y-6">
       <PageHeader
-        eyebrow="Guidelines"
         title="Trading rules"
-        description="Every order the agent places is checked against these rules before it reaches the broker, and the pipeline uses the same check to mark what is eligible. Switch rules on or off, tune their limits, or write your own."
+        description="Every order the agent places is checked against these rules before it reaches the broker, and the pipeline uses the same check to mark what is eligible."
         actions={
           <>
-            <span className="text-muted-foreground font-mono text-xs">
+            <Badge variant="outline">
               {active}/{rules.length} on
-            </span>
+            </Badge>
             <Button variant="outline" onClick={reset}>
-              <RotateCcw /> Reset
+              <RotateCcwIcon /> Reset
             </Button>
             <Button onClick={() => openDialog()}>
-              <Plus /> Add rule
+              <PlusIcon /> Add rule
             </Button>
           </>
         }
       />
 
-      <Panel title="Built-in">
-        {!loaded && rules.length === 0 ? (
-          <div className="space-y-2 p-4">
-            {[0, 1, 2].map((i) => (
-              <Skeleton key={i} className="h-16" />
+      <section className="space-y-3">
+        <div>
+          <h2 className="text-base font-semibold">Built-in</h2>
+          <p className="text-muted-foreground text-sm">Switch them off or tune their limits.</p>
+        </div>
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-6 2xl:grid-cols-3">
+          {!loaded && rules.length === 0
+            ? [0, 1, 2].map((i) => <Skeleton key={i} className="h-48 rounded-xl" />)
+            : builtIn.map((r) => <RuleCard key={r.id} r={r} onToggle={(on) => put({ ...r, enabled: on }, `${r.title} ${on ? "on" : "off"}`)} onEdit={() => openDialog(r)} />)}
+        </div>
+      </section>
+
+      <section className="space-y-3">
+        <div>
+          <h2 className="text-base font-semibold">Your rules</h2>
+          <p className="text-muted-foreground text-sm">Block symbols you never want to hold, cap order sizes, or stop the agent from selling.</p>
+        </div>
+        {custom.length ? (
+          <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 lg:gap-6 2xl:grid-cols-3">
+            {custom.map((r) => (
+              <RuleCard key={r.id} r={r} onToggle={(on) => put({ ...r, enabled: on }, `${r.title} ${on ? "on" : "off"}`)} onEdit={() => openDialog(r)} onDelete={() => remove(r)} />
             ))}
           </div>
         ) : (
-          <ul className="divide-y">
-            {builtIn.map((r) => (
-              <RuleRow key={r.id} r={r} onToggle={(on) => put({ ...r, enabled: on }, `${r.id} ${on ? "on" : "off"}`)} onEdit={() => openDialog(r)} />
-            ))}
-          </ul>
+          <Card>
+            <CardContent>
+              <EmptyState
+                icon={ShieldPlusIcon}
+                title="No rules of your own yet"
+                action={
+                  <Button onClick={() => openDialog()}>
+                    <PlusIcon /> Add a rule
+                  </Button>
+                }>
+                Your rules sit on top of the built-in ones and apply to the next order.
+              </EmptyState>
+            </CardContent>
+          </Card>
         )}
-      </Panel>
-
-      <Panel title="Your rules" action={<Button variant="ghost" size="sm" onClick={() => openDialog()}><Plus /> Add</Button>}>
-        {custom.length ? (
-          <ul className="divide-y">
-            {custom.map((r) => (
-              <RuleRow
-                key={r.id}
-                r={r}
-                onToggle={(on) => put({ ...r, enabled: on }, `${r.title} ${on ? "on" : "off"}`)}
-                onEdit={() => openDialog(r)}
-                onDelete={() => remove(r)}
-              />
-            ))}
-          </ul>
-        ) : (
-          <Empty title="No rules of your own yet">Block symbols you never want to hold, cap order sizes, or stop the agent from selling.</Empty>
-        )}
-      </Panel>
+      </section>
 
       <RuleDialog key={dialogKey} open={dialog} onOpenChange={setDialog} rule={editing} onSave={save} />
     </div>

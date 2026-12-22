@@ -20,7 +20,7 @@ One run, usually 1 to 2 seconds:
 | Rule filter | A $1,000 test buy of each instrument goes through the same rule engine as real orders, so "eligible" means the agent is allowed to buy it |
 | Allocate | The top three eligible instruments, tilted 40 / 35 / 25 and capped by your position limit, with the rest kept as cash |
 
-The universe ranges from T-bill ETFs (SGOV, BIL, USFR, SHV) to SPY, NVDA, a 3x leveraged ETF and Bitcoin, so you can watch the scoring and the rules separate them. A run is cached for 10 minutes, and concurrent callers share one in-flight run. The Pipeline page shows every stage, both data sources with timings, 30-day sparklines and the allocation.
+The universe ranges from T-bill ETFs (SGOV, BIL, USFR, SHV) to SPY, NVDA, a 3x leveraged ETF and Bitcoin, so you can watch the scoring and the rules separate them. A run is cached for 10 minutes, and concurrent callers share one in-flight run. The Pipeline page shows every stage, a 30-day performance chart of the picks against the S&P 500 and Bitcoin, the allocation as a donut sized to 10% of your cash, the scored universe with each rule check, and both data sources with timings.
 
 <details>
 <summary>Pipeline page</summary>
@@ -40,7 +40,7 @@ An LLM agent with streaming tool calls through OpenRouter. Any tool-capable mode
 
 Ask it to "invest 10% of my cash across the suggested allocation": it runs the pipeline, reads the account and places one order per instrument on your Alpaca paper account. The Agent page shows its work inline, with a live execution log of every call beside it.
 
-![The agent runs the pipeline, reads the account and proposes orders; a Bitcoin order is blocked by a rule](docs/screenshots/agent.png)
+![The agent runs the pipeline, reads the account and proposes an allocation, then turns down a Bitcoin order because the rules forbid crypto](docs/screenshots/agent.png)
 
 ### 3. Rules you set
 
@@ -65,7 +65,7 @@ Built-in rules can be switched off or tuned. Your own rules can block symbols, c
 
 ### 4. Portfolio and activity
 
-A live view of the Alpaca account (equity, cash, positions with P/L and weight, orders), and an activity log of every tool call with its rule decision and result.
+A live view of the Alpaca account (equity, cash, positions with P/L and weight, orders), and an activity log of every tool call with its rule decision, its result, and whether it came from the agent or an MCP client.
 
 <details>
 <summary>Activity page</summary>
@@ -98,8 +98,7 @@ flowchart TD
     Gateway["Action gateway<br/>executeAction"]
     Rules["Rule evaluator<br/>Built-in R1-R5 + your rules"]
     Tools["Tool implementations<br/>Broker tools + kosh_run_pipeline"]
-    Proxy["AgntID MCP proxy<br/>Optional"]
-    Store["Store<br/>Rules + activity: Supabase or memory"]
+    Store["Store<br/>Rules + activity: local file or Supabase"]
     Alpaca["Alpaca Trading API<br/>Paper account"]
 
     UI -->|"/api/pipeline"| Pipeline
@@ -111,7 +110,6 @@ flowchart TD
     Pipeline -->|"$1,000 test buy per instrument"| Rules
     Gateway --> Rules
     Gateway -->|allowed| Tools
-    Gateway -.->|"allowed, AgntID session open"| Proxy
     Gateway -->|every result| Store
     Tools --> Alpaca
 ```
@@ -119,19 +117,19 @@ flowchart TD
 - **The pipeline and the agent share one function.** `/api/pipeline` and the agent's `kosh_run_pipeline` tool both call `getPipeline` in `lib/kosh/pipeline.ts`, which caches a run for 10 minutes, so the page and the agent see the same numbers. An instrument is "eligible" when a $1,000 test buy of it passes the same evaluator that real orders go through.
 - **The model proposes; the gateway acts.** `app/api/chat/route.ts` streams `runAgent` events. The agent uses OpenRouter's OpenAI-compatible API and sends every tool call to `executeAction` in `lib/kosh/gateway/index.ts`.
 - **One check for every caller.** The gateway evaluates the rules. For an order it first reads the account and positions, so position limits and the cash check use live numbers. A blocked call is logged and returned to the agent with the rule that stopped it, and never reaches Alpaca. Calls arriving on the MCP endpoints go through the same gateway.
-- **AgntID is optional.** With `AGNTID_MCP_URL` set, allowed calls run inside an AgntID task on its proxy, which can deny on its own policies and calls back into the MCP endpoints. Kosh's rules are checked first, so a call through AgntID is checked on both sides.
-- **Persistence.** `lib/kosh/store.ts` keeps rules and the activity log in Supabase when configured. If Supabase is unreachable it falls back to memory and retries after five minutes. Orders are real Alpaca paper orders.
+- **Persistence.** `lib/kosh/store.ts` saves rules and the activity log to `.kosh/data.json` in the project, so a local run keeps them across restarts with nothing to set up. Set the Supabase variables to use Supabase instead; if it becomes unreachable, Kosh falls back to the local file and retries after five minutes. Orders are real Alpaca paper orders.
 
-Source map: [`pipeline`](lib/kosh/pipeline.ts), [`agent.ts`](lib/kosh/agent.ts), [`gateway`](lib/kosh/gateway/index.ts), [`rules`](lib/kosh/policy/rules.ts), [`Alpaca tools`](lib/kosh/tools/alpaca.ts), [`tool registry`](lib/kosh/tools/registry.ts), [`MCP handler`](lib/kosh/mcp-server.ts), [`AgntID session`](lib/kosh/gateway/agntid.ts) and [`store`](lib/kosh/store.ts).
+Source map: [`pipeline`](lib/kosh/pipeline.ts), [`agent.ts`](lib/kosh/agent.ts), [`gateway`](lib/kosh/gateway/index.ts), [`rules`](lib/kosh/policy/rules.ts), [`Alpaca tools`](lib/kosh/tools/alpaca.ts), [`tool registry`](lib/kosh/tools/registry.ts), [`MCP handler`](lib/kosh/mcp-server.ts) and [`store`](lib/kosh/store.ts).
 
 ## Run it
 
-Needs Node.js 20.9 or newer.
+Needs Node.js 20.9 or newer. You need two keys: an [OpenRouter](https://openrouter.ai) API key for the agent and free [Alpaca](https://alpaca.markets) paper-trading keys.
 
 ```bash
 npm install
-cp .env.example .env.local    # then fill in your keys
-npm run dev                   # http://localhost:3000 (use `npm run dev -- -p 3005` if 3000 is taken)
+cp .env.example .env.local    # then fill in the OpenRouter and Alpaca keys
+npm run dev                   # http://localhost:3000 (Next picks the next free port if 3000 is taken)
+npm test                      # the rule engine's tests (Vitest)
 ```
 
 | Variable | Needed for |
@@ -139,10 +137,9 @@ npm run dev                   # http://localhost:3000 (use `npm run dev -- -p 30
 | `OPENROUTER_API_KEY`, `OPENROUTER_MODEL` | The agent |
 | `ALPACA_API_KEY`, `ALPACA_SECRET_KEY` | The US side of the pipeline, and trading. Free paper keys from the Alpaca dashboard |
 | `ALPACA_PAPER` | `true` (default) trades the paper account |
-| `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Optional. Persists rules and activity (run `supabase/schema.sql` first); without them an in-memory store is used |
-| `AGNTID_MCP_URL` | Optional. See below |
+| `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Optional. Stores rules and activity in Supabase (run `supabase/schema.sql` first) instead of `.kosh/data.json` |
 
-The Indian fund data (mfapi.in) needs no key.
+The Indian fund data (mfapi.in) needs no key. Rules and activity live in `.kosh/data.json` (git-ignored); delete it to start fresh.
 
 ## Pages
 
@@ -155,6 +152,8 @@ The Indian fund data (mfapi.in) needs no key.
 | `/rules` | Trading rules |
 | `/activity` | Every tool call and its rule decision |
 
+The interface is a shadcn/ui dashboard: a collapsible sidebar with ⌘K search, light and dark mode, and a theme customizer (colour presets, chart palette, fonts, radius, sidebar style) whose choices are kept in cookies.
+
 ## Code
 
 | Path | What |
@@ -162,21 +161,23 @@ The Indian fund data (mfapi.in) needs no key.
 | `lib/kosh/pipeline.ts` | The market-data pipeline |
 | `lib/kosh/tools/alpaca.ts` | Alpaca trading and market-data client, and the broker tools |
 | `lib/kosh/agent.ts` | The agent loop (OpenRouter, streamed tool calls) |
-| `lib/kosh/gateway/` | Every tool call passes through here: rule check, optional AgntID routing, activity log |
+| `lib/kosh/gateway/` | Every tool call passes through here: rule check, then the tool, then the activity log |
 | `lib/kosh/policy/rules.ts` | Built-in rules and the evaluator |
-| `lib/kosh/store.ts` | Supabase or in-memory store for rules and activity |
+| `lib/kosh/store.ts` | Local-file or Supabase store for rules and activity |
 | `lib/kosh/mcp-server.ts` | The MCP endpoints (stateless streamable HTTP) |
 | `app/api/*` | Pipeline, chat (SSE), broker, rules, activity, MCP endpoints |
-| `app/(kosh)/` | The pages |
-| `components/kosh/*` | The UI |
+| `app/(kosh)/` | The pages, inside the sidebar layout |
+| `components/kosh/*` | The page views and the client store |
+| `components/layout/`, `components/theme-customizer/` | Sidebar, header, theme customizer |
+| `components/ui/` | shadcn/ui components, including the chat (prompt) components |
 | `supabase/schema.sql` | Tables for the optional Supabase store |
-| `scripts/` | MCP smoke test and AgntID probes |
+| `scripts/test-mcp.mjs` | MCP smoke test |
 
-Stack: Next.js 16 (App Router, Turbopack), React 19, TypeScript, Tailwind CSS v4, shadcn/ui primitives, zustand, the OpenAI SDK against OpenRouter, the Alpaca REST APIs, Supabase, and the MCP TypeScript SDK.
+Stack: Next.js 16 (App Router, Turbopack), React 19, TypeScript, Tailwind CSS v4, shadcn/ui, Recharts, zustand, the OpenAI SDK against OpenRouter, the Alpaca REST APIs, the MCP TypeScript SDK, and optionally Supabase.
 
 ## Origins
 
-Kosh started at the AgntID Hackathon (Devfolio, Bengaluru, October 2026) as a treasury agent whose tool calls were checked at runtime by the AgntID runtime. That integration is still here and optional: set `AGNTID_MCP_URL` to an AgntID MCP proxy that mounts the two MCP endpoints above, and the agent's calls go through it inside an AgntID task. Kosh's own rule check still runs first.
+Kosh started as a hackathon project (Devfolio, Bengaluru, October 2026) and has since been rebuilt as a standalone trading agent with its own rule engine.
 
 ## Limits
 

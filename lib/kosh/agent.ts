@@ -2,8 +2,7 @@ import OpenAI from "openai";
 import { randomUUID } from "node:crypto";
 import { openaiTools } from "./tools/registry";
 import { executeAction } from "./gateway";
-import { AgntidSession } from "./gateway/agntid";
-import type { ActionEvent, Engine } from "./types";
+import type { ActionEvent, AgentEvent } from "./types";
 
 /**
  * The agent loop, run against OpenRouter (OpenAI-compatible chat completions with tool calling).
@@ -11,14 +10,6 @@ import type { ActionEvent, Engine } from "./types";
  */
 
 export type ChatTurn = { role: "user" | "assistant"; content: string };
-
-export type AgentEvent =
-  | { type: "task"; taskId: string; engine: Engine }
-  | { type: "text"; delta: string }
-  | { type: "status"; text: string }
-  | { type: "action"; event: ActionEvent }
-  | { type: "done"; stopReason: string | null }
-  | { type: "error"; message: string };
 
 export const MODEL = process.env.OPENROUTER_MODEL ?? "openai/gpt-4.1-mini";
 const MAX_ITERATIONS = 12;
@@ -42,16 +33,7 @@ type PendingCall = { id: string; name: string; args: string };
 
 export async function* runAgent(opts: { taskId?: string; history: ChatTurn[] }): AsyncGenerator<AgentEvent> {
   const taskId = opts.taskId ?? randomUUID();
-  const lastUser = [...opts.history].reverse().find((t) => t.role === "user")?.content ?? "";
-
-  let agntid: AgntidSession | undefined;
-  if (AgntidSession.isConfigured()) {
-    yield { type: "status", text: "Opening AgntID task…" };
-    agntid = await AgntidSession.open({ taskId, userId: process.env.AGNTID_USER_ID ?? "owner@kosh.local", prompt: lastUser });
-    if (!agntid) yield { type: "status", text: "AgntID unreachable, Kosh's rule engine is enforcing." };
-  }
-  const engine: Engine = agntid ? "agntid" : "local";
-  yield { type: "task", taskId, engine };
+  yield { type: "task", taskId };
 
   const messages: OpenAI.Chat.Completions.ChatCompletionMessageParam[] = [
     { role: "system", content: SYSTEM },
@@ -113,7 +95,7 @@ export async function* runAgent(opts: { taskId?: string; history: ChatTurn[] }):
           messages.push({ role: "tool", tool_call_id: c.id, content: "ERROR: tool arguments were not valid JSON. Call the tool again with valid JSON." });
           continue;
         }
-        const event = await executeAction({ taskId, tool: c.name, input, agntid });
+        const event = await executeAction({ taskId, tool: c.name, input });
         yield { type: "action", event };
         messages.push({ role: "tool", tool_call_id: c.id, content: toolResultText(event) });
       }
@@ -122,8 +104,6 @@ export async function* runAgent(opts: { taskId?: string; history: ChatTurn[] }):
   } catch (e) {
     const msg = e instanceof OpenAI.APIError ? `OpenRouter error ${e.status}: ${e.message}` : (e as Error).message;
     yield { type: "error", message: msg };
-  } finally {
-    await agntid?.close();
   }
 }
 

@@ -1,4 +1,4 @@
-import type { ActionEvent, Engine } from "./types";
+import type { ActionEvent } from "./types";
 
 /** Client-safe display helpers (no server imports). */
 
@@ -18,8 +18,6 @@ export const TOOL_LABELS: Record<string, string> = {
 };
 
 export const toolLabel = (tool: string) => TOOL_LABELS[tool] ?? tool.replace(/_/g, " ");
-
-export const ENGINE_LABELS: Record<Engine, string> = { local: "Kosh rules", agntid: "AgntID" };
 
 export const usd = (n: number, digits = 0) =>
   `${n < 0 ? "-" : ""}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
@@ -61,3 +59,7 @@ export const shortTime = (iso: string) =>
 
 export const shortDateTime = (iso: string) =>
   new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false });
+
+/** "Mon 9:30 AM ET": the US market's own clock. */
+export const marketTime = (iso: string) =>
+  new Date(iso).toLocaleString("en-US", { timeZone: "America/New_York", weekday: "short", hour: "numeric", minute: "2-digit" }) + " ET";

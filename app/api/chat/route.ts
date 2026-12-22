@@ -12,7 +12,7 @@ const Body = z.object({
 });
 
 export async function POST(req: Request) {
-  const parsed = Body.safeParse(await req.json());
+  const parsed = Body.safeParse(await req.json().catch(() => undefined));
   if (!parsed.success) return new Response(parsed.error.message, { status: 400 });
   if (!process.env.OPENROUTER_API_KEY) return new Response("OPENROUTER_API_KEY is not set", { status: 500 });
   return sseResponse(runAgent(parsed.data));

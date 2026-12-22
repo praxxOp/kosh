@@ -1,15 +1,42 @@
 import React from "react";
-import { TopBar } from "@/components/kosh/top-bar";
+import { cookies } from "next/headers";
 
-export default function KoshLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+import { SidebarInset, SidebarProvider } from "@/components/ui/sidebar";
+import { AppSidebar } from "@/components/layout/sidebar/app-sidebar";
+import { SiteHeader } from "@/components/layout/header";
+
+export default async function KoshLayout({
+  children
+}: Readonly<{
+  children: React.ReactNode;
+}>) {
+  const cookieStore = await cookies();
+  const defaultOpen =
+    cookieStore.get("sidebar_state")?.value === "true" ||
+    cookieStore.get("sidebar_state") === undefined;
+
   return (
-    <div className="flex min-h-screen flex-col">
-      <TopBar />
-      <main className="mx-auto w-full max-w-[1440px] flex-1 px-4 py-6 lg:px-6 lg:py-8">{children}</main>
-      <footer className="text-muted-foreground mx-auto flex w-full max-w-[1440px] flex-wrap items-center justify-between gap-2 border-t px-4 py-4 font-mono text-[11px] tracking-wide uppercase lg:px-6">
-        <span>Kosh · AI trading agent</span>
-        <span>Paper trading on Alpaca · Built at the AgntID Hackathon, Bengaluru 2026</span>
-      </footer>
-    </div>
+    <SidebarProvider
+      defaultOpen={defaultOpen}
+      style={
+        {
+          "--sidebar-width": "calc(var(--spacing) * 64)",
+          "--header-height": "calc(var(--spacing) * 14)",
+          "--content-padding": "calc(var(--spacing) * 6)",
+          "--content-margin": "calc(var(--spacing) * 1.5)",
+          "--content-full-height":
+            "calc(100vh - var(--header-height) - (var(--content-padding) * 2.2) - (var(--content-margin) * 2.2))"
+        } as React.CSSProperties
+      }>
+      <AppSidebar />
+      <SidebarInset>
+        <SiteHeader />
+        <div className="flex flex-1 flex-col">
+          <div className="@container/main p-(--content-padding) xl:group-data-[theme-content-layout=centered]/layout:mx-auto xl:group-data-[theme-content-layout=centered]/layout:w-full xl:group-data-[theme-content-layout=centered]/layout:max-w-7xl">
+            {children}
+          </div>
+        </div>
+      </SidebarInset>
+    </SidebarProvider>
   );
 }

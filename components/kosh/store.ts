@@ -1,67 +1,26 @@
 "use client";
 
+import { useRouter } from "next/navigation";
 import { create } from "zustand";
 import { toast } from "sonner";
 import { api, streamSse } from "@/lib/kosh/client";
 import type { PipelineRun } from "@/lib/kosh/pipeline";
-import type { ActionEvent, ConnectorStatus, Engine, TradingRule } from "@/lib/kosh/types";
-
-export type { PipelineRun };
-
-export interface Position {
-  symbol: string;
-  qty: number;
-  avgEntryPrice: number;
-  currentPrice: number;
-  marketValue: number;
-  unrealizedPl: number;
-  unrealizedPlPct: number;
-}
-
-export interface Order {
-  id: string;
-  symbol: string;
-  side: string;
-  qty?: string;
-  notional?: string;
-  type: string;
-  status: string;
-  submittedAt: string;
-  filledQty?: string;
-  filledAvgPrice?: string;
-}
-
-export interface BrokerSnapshot {
-  error?: string;
-  paper?: boolean;
-  account?: { cash: number; buyingPower: number; portfolioValue: number; multiplier: number };
-  positions?: Position[];
-  orders?: Order[];
-  clock?: { isOpen: boolean; nextOpen: string; nextClose: string };
-}
+import type { ActionEvent, AgentEvent, BrokerSnapshot, ConnectorStatus, TradingRule } from "@/lib/kosh/types";
 
 export type ChatMsg = { kind: "message"; id: string; role: "user" | "assistant"; content: string; streaming?: boolean; ts: string };
 export type ActionItem = { kind: "action"; id: string; event: ActionEvent; ts: string };
 export type TimelineItem = ChatMsg | ActionItem;
 
-type AgentEvent =
-  | { type: "task"; taskId: string; engine: Engine }
-  | { type: "text"; delta: string }
-  | { type: "status"; text: string }
-  | { type: "action"; event: ActionEvent }
-  | { type: "done"; stopReason?: string | null }
-  | { type: "error"; message: string };
-
 const uid = () => Math.random().toString(36).slice(2, 10);
 
-const ORDER_TOOLS = new Set(["alpaca_place_order", "alpaca_place_crypto_order", "alpaca_close_all_positions", "alpaca_cancel_all_orders"]);
+/** Any broker call that is not a read (orders, liquidate-all, cancel-all) changes what the Portfolio page shows. */
+const changesAccount = (tool: string) => tool.startsWith("alpaca_") && !tool.startsWith("alpaca_get_");
 
 interface KoshState {
   // the agent conversation
   timeline: TimelineItem[];
   running: boolean;
   status: string;
-  engine: Engine;
   abort?: AbortController;
   send: (text: string) => Promise<void>;
   stop: () => void;
@@ -84,7 +43,6 @@ export const useKosh = create<KoshState>((set, get) => ({
   timeline: [],
   running: false,
   status: "",
-  engine: "local",
   connectors: [],
   pipelineRunning: false,
   rules: [],
@@ -120,16 +78,13 @@ ${m.content}`;
     let traded = false;
     const handle = (e: AgentEvent) => {
       switch (e.type) {
-        case "task":
-          set({ engine: e.engine });
-          break;
         case "text":
           set((st) => ({
             timeline: st.timeline.map((m) => (m.kind === "message" && m.id === replyId ? { ...m, content: m.content + e.delta } : m)),
           }));
           break;
         case "action": {
-          if (ORDER_TOOLS.has(e.event.tool) && e.event.decision === "allowed") traded = true;
+          if (changesAccount(e.event.tool) && e.event.decision === "allowed") traded = true;
           if (e.event.tool === "kosh_run_pipeline" && e.event.decision === "allowed") void get().loadPipeline();
           const item: ActionItem = { kind: "action", id: e.event.id, event: e.event, ts: e.event.ts };
           set((st) => {
@@ -213,3 +168,14 @@ ${m.content}`;
   },
   setRules: (rules) => set({ rules }),
 }));
+
+/** Hand a prompt to the agent and open the Agent page to watch it work. */
+export function useAskAgent() {
+  const router = useRouter();
+  return (text: string) => {
+    const prompt = text.trim();
+    if (!prompt || useKosh.getState().running) return;
+    void useKosh.getState().send(prompt);
+    router.push("/agent");
+  };
+}

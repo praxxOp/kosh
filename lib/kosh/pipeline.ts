@@ -232,5 +232,3 @@ export async function getPipeline(force = false): Promise<PipelineRun> {
   state.last = await state.inflight;
   return state.last;
 }
-
-export const lastPipeline = () => state.last;

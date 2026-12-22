@@ -15,8 +15,7 @@ console.log(`${server}: ${tools.length} tools →`, tools.map((t) => t.name).joi
 
 const probe = { alpaca: ["alpaca_get_account", {}], kosh: ["kosh_get_rules", {}] }[server];
 if (probe) {
-  // AgntID injects _task_id into every forwarded call; the server must ignore it.
-  const res = await client.callTool({ name: probe[0], arguments: { ...probe[1], _task_id: "smoke-task" } });
+  const res = await client.callTool({ name: probe[0], arguments: probe[1] });
   const text = res.content?.find((c) => c.type === "text")?.text ?? "";
   console.log(`${probe[0]} →`, res.isError ? `ERROR ${text}` : text.slice(0, 200));
 }
