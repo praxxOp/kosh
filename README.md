@@ -4,11 +4,22 @@
 
 Kosh pulls live market data, scores every instrument on yield against risk, and proposes an allocation. An LLM agent then reads that pipeline, checks the brokerage account and places real orders on Alpaca. You decide what it is allowed to trade.
 
-![Kosh overview: account, top of the latest pipeline scan, suggested allocation and the agent](docs/screenshots/overview.png)
+![The Kosh agent turns down a Bitcoin order: the step names the rule that blocked it, beside the account, the suggested allocation and the rules in force](docs/screenshots/agent.png)
 
 ## Features
 
-### 1. Market-data pipeline
+### 1. Trading agent on Alpaca
+
+The agent is the home screen. It is an LLM agent with streaming tool calls through OpenRouter. Any tool-capable model works; the default is `openai/gpt-4.1-mini`. Its tools:
+
+- `kosh_run_pipeline`, `kosh_get_rules`
+- `alpaca_get_account`, `alpaca_get_quote`, `alpaca_get_bars`, `alpaca_get_positions`, `alpaca_get_orders`
+- `alpaca_place_order` (stocks and ETFs, sized in dollars, buy or sell), `alpaca_place_crypto_order`
+- `alpaca_close_all_positions`, `alpaca_cancel_all_orders` (unreachable under the default rules)
+
+Ask it to "invest 10% of my cash across the suggested allocation": it runs the pipeline, reads the account and places one order per instrument on your Alpaca paper account. Each tool call appears inline as it happens, with a line saying what the agent is doing now. A blocked call names the rule that stopped it, and a placed order shows a receipt with its status. A panel beside the chat keeps the account, the pipeline's suggested allocation and the rules in force in view, with a second tab for every call made in the chat.
+
+### 2. Market-data pipeline
 
 One run, usually 1 to 2 seconds:
 
@@ -28,19 +39,6 @@ The universe ranges from T-bill ETFs (SGOV, BIL, USFR, SHV) to SPY, NVDA, a 3x l
 ![The pipeline page: five stages, the scored US universe with rule checks, the allocation and the Indian fund reference](docs/screenshots/pipeline.png)
 
 </details>
-
-### 2. Trading agent on Alpaca
-
-An LLM agent with streaming tool calls through OpenRouter. Any tool-capable model works; the default is `openai/gpt-4.1-mini`. Its tools:
-
-- `kosh_run_pipeline`, `kosh_get_rules`
-- `alpaca_get_account`, `alpaca_get_quote`, `alpaca_get_bars`, `alpaca_get_positions`, `alpaca_get_orders`
-- `alpaca_place_order` (stocks and ETFs, sized in dollars, buy or sell), `alpaca_place_crypto_order`
-- `alpaca_close_all_positions`, `alpaca_cancel_all_orders` (unreachable under the default rules)
-
-Ask it to "invest 10% of my cash across the suggested allocation": it runs the pipeline, reads the account and places one order per instrument on your Alpaca paper account. The Agent page shows its work inline, with a live execution log of every call beside it.
-
-![The agent runs the pipeline, reads the account and proposes an allocation, then turns down a Bitcoin order because the rules forbid crypto](docs/screenshots/agent.png)
 
 ### 3. Rules you set
 
@@ -63,9 +61,16 @@ Built-in rules can be switched off or tuned. Your own rules can block symbols, c
 
 </details>
 
-### 4. Portfolio and activity
+### 4. Overview, portfolio and activity
 
-A live view of the Alpaca account (equity, cash, positions with P/L and weight, orders), and an activity log of every tool call with its rule decision, its result, and whether it came from the agent or an MCP client.
+An Overview page with the account, the top of the latest scan, the allocation and recent orders on one screen; a live view of the Alpaca account (equity, cash, positions with P/L and weight, orders); and an activity log of every tool call with its rule decision, its result, and whether it came from the agent or an MCP client.
+
+<details>
+<summary>Overview page</summary>
+
+![The overview: account, top of the latest pipeline scan and the suggested allocation](docs/screenshots/overview.png)
+
+</details>
 
 <details>
 <summary>Activity page</summary>
@@ -89,7 +94,7 @@ Kosh is one Next.js app: a market-data pipeline, a streaming agent loop on the s
 
 ```mermaid
 flowchart TD
-    UI["Next.js app<br/>Overview, Pipeline, Agent, Portfolio, Rules, Activity"]
+    UI["Next.js app<br/>Agent, Overview, Pipeline, Portfolio, Rules, Activity"]
     Sources["Alpaca Market Data<br/>mfapi.in (AMFI NAVs)"]
     Pipeline["Market-data pipeline<br/>Fetch, compute, score, rule filter, allocate"]
     Agent["Agent loop<br/>lib/kosh/agent.ts"]
@@ -145,9 +150,9 @@ The Indian fund data (mfapi.in) needs no key. Rules and activity live in `.kosh/
 
 | Route | What |
 |---|---|
-| `/` | Overview: account, top of the latest scan, allocation, positions, recent orders |
+| `/` | The agent: chat, with the account, allocation, rules and this chat's tool calls beside it |
+| `/overview` | Account, top of the latest scan, allocation, positions, recent orders |
 | `/pipeline` | The pipeline run, stage by stage |
-| `/agent` | Chat with the agent, plus the execution log |
 | `/portfolio` | Alpaca account, positions, orders |
 | `/rules` | Trading rules |
 | `/activity` | Every tool call and its rule decision |

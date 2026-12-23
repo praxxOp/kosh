@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
-import { Overview } from "@/components/kosh/overview";
+import { AgentView } from "@/components/kosh/agent-view";
 
-export const metadata: Metadata = { title: "Overview" };
+export const metadata: Metadata = { title: "Agent" };
 
 export default function Page() {
-  return <Overview />;
+  return <AgentView />;
 }

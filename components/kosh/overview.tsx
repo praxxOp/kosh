@@ -98,7 +98,7 @@ export function Overview() {
               Run pipeline
             </Button>
             <Button asChild>
-              <Link href="/agent">
+              <Link href="/">
                 Open agent <ArrowRightIcon />
               </Link>
             </Button>

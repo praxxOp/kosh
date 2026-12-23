@@ -15,7 +15,7 @@ export function ThemeRadiusSelector() {
         className="w-full"
         value={theme.radius}
         type="single"
-        onValueChange={(value) => setTheme({ ...theme, radius: value as any })}>
+        onValueChange={(value) => value && setTheme({ ...theme, radius: value })}>
         <ToggleGroupItem variant="outline" className="grow" value="none">
           <BanIcon />
         </ToggleGroupItem>

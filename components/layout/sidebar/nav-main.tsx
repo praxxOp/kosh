@@ -32,9 +32,9 @@ export const navItems: NavGroup[] = [
   {
     title: "Trading",
     items: [
-      { title: "Overview", href: "/", icon: LayoutDashboardIcon },
+      { title: "Agent", href: "/", icon: BotIcon },
+      { title: "Overview", href: "/overview", icon: LayoutDashboardIcon },
       { title: "Pipeline", href: "/pipeline", icon: WorkflowIcon },
-      { title: "Agent", href: "/agent", icon: BotIcon },
       { title: "Portfolio", href: "/portfolio", icon: WalletIcon }
     ]
   },
@@ -67,7 +67,7 @@ export function NavMain() {
                       <span>{item.title}</span>
                     </Link>
                   </SidebarMenuButton>
-                  {item.href === "/agent" && running && (
+                  {item.href === "/" && running && (
                     <SidebarMenuBadge className="border border-green-400 text-green-600 peer-hover/menu-button:text-green-600">
                       Live
                     </SidebarMenuBadge>

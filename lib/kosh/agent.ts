@@ -2,6 +2,7 @@ import OpenAI from "openai";
 import { randomUUID } from "node:crypto";
 import { openaiTools } from "./tools/registry";
 import { executeAction } from "./gateway";
+import { toolLabel } from "./labels";
 import type { ActionEvent, AgentEvent } from "./types";
 
 /**
@@ -44,6 +45,7 @@ export async function* runAgent(opts: { taskId?: string; history: ChatTurn[] }):
 
   try {
     for (let i = 0; i < MAX_ITERATIONS; i++) {
+      yield { type: "status", text: "Thinking" };
       const stream = await openai.chat.completions.create({
         model: MODEL,
         messages,
@@ -95,6 +97,7 @@ export async function* runAgent(opts: { taskId?: string; history: ChatTurn[] }):
           messages.push({ role: "tool", tool_call_id: c.id, content: "ERROR: tool arguments were not valid JSON. Call the tool again with valid JSON." });
           continue;
         }
+        yield { type: "status", text: toolLabel(c.name) };
         const event = await executeAction({ taskId, tool: c.name, input });
         yield { type: "action", event };
         messages.push({ role: "tool", tool_call_id: c.id, content: toolResultText(event) });

@@ -2,7 +2,7 @@ export const DEFAULT_THEME = {
   preset: "default",
   color: "default",
   chartPreset: "emerald",
-  radius: "default",
+  radius: "none",
   scale: "none",
   contentLayout: "full",
   sidebarVariant: "inset",

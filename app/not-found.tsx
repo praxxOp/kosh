@@ -11,7 +11,7 @@ export default function NotFound() {
         <h1 className="text-2xl font-bold tracking-tight">Nothing at this address</h1>
       </div>
       <Button asChild>
-        <Link href="/">Back to the dashboard</Link>
+        <Link href="/">Back to Kosh</Link>
       </Button>
     </div>
   );

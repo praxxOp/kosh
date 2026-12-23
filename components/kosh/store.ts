@@ -169,13 +169,13 @@ ${m.content}`;
   setRules: (rules) => set({ rules }),
 }));
 
-/** Hand a prompt to the agent and open the Agent page to watch it work. */
+/** Hand a prompt to the agent and open its page (the home screen) to watch it work. */
 export function useAskAgent() {
   const router = useRouter();
   return (text: string) => {
     const prompt = text.trim();
     if (!prompt || useKosh.getState().running) return;
     void useKosh.getState().send(prompt);
-    router.push("/agent");
+    router.push("/");
   };
 }
